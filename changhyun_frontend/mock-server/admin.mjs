@@ -62,6 +62,103 @@ function buildDaily(now) {
 let daily = buildDaily(Date.now());
 const KNOWN_DEPTS = Object.keys(DEPT_WEIGHT);
 
+// ---------- audit log ----------
+const AUDIT_ACTIONS = [
+  'LOGIN_SUCCEEDED', 'LOGIN_FAILED', 'DOCUMENT_UPLOADED', 'DOCUMENT_VERSION_UPLOADED', 'DOCUMENT_UPDATED',
+  'DOCUMENT_DELETED', 'DOCUMENT_VIEWED', 'DOCUMENT_INDEXED', 'DOCUMENT_FAILED', 'QUERY_ASKED', 'SEARCH_PERFORMED',
+  'ACCESS_DENIED', 'USER_CREATED', 'USER_UPDATED', 'KNOWLEDGE_GAP_UPDATED', 'FEEDBACK_SUBMITTED',
+];
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// How often each action shows up in the generated history.
+const AUDIT_WEIGHTS = [
+  ['QUERY_ASKED', 36], ['SEARCH_PERFORMED', 20], ['DOCUMENT_VIEWED', 15], ['LOGIN_SUCCEEDED', 12], ['FEEDBACK_SUBMITTED', 6],
+  ['DOCUMENT_UPLOADED', 3], ['DOCUMENT_INDEXED', 3], ['LOGIN_FAILED', 2], ['ACCESS_DENIED', 2], ['DOCUMENT_UPDATED', 1],
+];
+const SAMPLE_QUERIES = QUESTIONS.map(([text]) => text);
+
+let audit = null; // built on first use, newest last; ids grow with time like a database sequence
+let auditSeq = 0;
+let pendingAudit = []; // events that happen before the history is built (for example the first logins)
+
+const actorFields = (u) => ({
+  actorUserId: u ? u.id : null,
+  actorEmail: u ? u.email : null,
+  actorRole: u ? u.role : undefined,
+  actorDepartment: u ? u.department : undefined,
+});
+
+function metadataFor(action, rand, ctx, u) {
+  const docs = ctx.publicDocs();
+  const doc = docs[Math.floor(rand() * Math.max(1, docs.length))];
+  switch (action) {
+    case 'QUERY_ASKED': {
+      const answered = rand() > 0.12;
+      return { resourceType: 'QUERY', resourceId: null, metadata: { query: SAMPLE_QUERIES[Math.floor(rand() * SAMPLE_QUERIES.length)], answered, confidence: Number((answered ? 0.55 + rand() * 0.4 : 0.05 + rand() * 0.2).toFixed(2)), latencyMs: 900 + Math.floor(rand() * 2600) } };
+    }
+    case 'SEARCH_PERFORMED':
+      return { resourceType: 'SEARCH', resourceId: null, metadata: { query: SAMPLE_QUERIES[Math.floor(rand() * SAMPLE_QUERIES.length)], mode: 'HYBRID', results: Math.floor(rand() * 10) } };
+    case 'DOCUMENT_VIEWED':
+    case 'DOCUMENT_UPDATED':
+    case 'DOCUMENT_INDEXED':
+    case 'DOCUMENT_UPLOADED':
+      return { resourceType: 'DOCUMENT', resourceId: doc?.id ?? null, metadata: { title: doc?.title ?? 'Unknown', ...(action === 'DOCUMENT_INDEXED' ? { chunkCount: 3 + Math.floor(rand() * 40) } : {}) } };
+    case 'FEEDBACK_SUBMITTED':
+      return { resourceType: 'MESSAGE', resourceId: null, metadata: { rating: rand() > 0.2 ? 'UP' : 'DOWN' } };
+    case 'ACCESS_DENIED':
+      return { resourceType: rand() > 0.5 ? 'ANALYTICS_READ' : 'DOCUMENT', resourceId: null, metadata: { requiredRole: 'ADMIN', actualRole: u?.role ?? 'EMPLOYEE' } };
+    case 'LOGIN_FAILED':
+      return { resourceType: 'USER', resourceId: null, metadata: { email: u?.email ?? 'unknown@example.com', reason: 'INVALID_CREDENTIALS' } };
+    default:
+      return { resourceType: 'USER', resourceId: u?.id ?? null, metadata: { email: u?.email } };
+  }
+}
+
+function buildAudit(now, ctx) {
+  const rand = mulberry32(777);
+  const users = ctx.users.filter((u) => u.active);
+  const pool = AUDIT_WEIGHTS.flatMap(([a, w]) => Array(w).fill(a));
+  const rows = [];
+  for (let i = HISTORY_DAYS * 6; i > 0; i--) {
+    // Spread over the last 90 days, getting denser towards today like a tool that just launched; quiet weekends.
+    const at = now - Math.floor(rand() * HISTORY_DAYS * DAY_MS * (i / (HISTORY_DAYS * 6)));
+    const weekday = new Date(at).getUTCDay();
+    if ((weekday === 0 || weekday === 6) && rand() > 0.25) continue;
+    const action = pool[Math.floor(rand() * pool.length)];
+    const u = users[Math.floor(rand() * users.length)];
+    const failedLogin = action === 'LOGIN_FAILED';
+    rows.push({ at, action, u, failedLogin, ...metadataFor(action, rand, ctx, u) });
+  }
+  rows.sort((a, b) => a.at - b.at);
+  const history = rows.map((r) => ({
+    id: ++auditSeq,
+    occurredAt: new Date(r.at).toISOString(),
+    action: r.action,
+    ...actorFields(r.failedLogin ? null : r.u),
+    resourceType: r.resourceType,
+    resourceId: r.resourceId,
+    metadata: r.metadata,
+    ipAddress: r.failedLogin ? '203.0.113.' + (10 + Math.floor(rand() * 200)) : null,
+  }));
+  const early = pendingAudit.map((e) => ({ ...e, id: ++auditSeq }));
+  pendingAudit = [];
+  return [...history, ...early];
+}
+
+/** Appends an event as it happens (login, access denied, gap change...), so the log is not only history. */
+export function recordAudit(user, action, resourceType, resourceId, metadata) {
+  const event = {
+    occurredAt: new Date().toISOString(),
+    action,
+    ...actorFields(user),
+    resourceType,
+    resourceId,
+    metadata: metadata ?? {},
+    ipAddress: null,
+  };
+  if (audit) audit.push({ id: ++auditSeq, ...event });
+  else pendingAudit.push(event); // the history is built on the first read; these follow it
+}
+
 // ---------- knowledge gaps ----------
 const GAP_STATUSES = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'DISMISSED'];
 const HOUR_MS = 3600 * 1000;
@@ -120,8 +217,10 @@ const sum = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
 /** @returns {boolean} true when the request was handled */
 export async function handleAdmin(ctx) {
   const { req, res, p, q, user, send, fail, readJson, publicDocs } = ctx;
+  if (!audit && ctx.users) audit = buildAudit(Date.now(), ctx);
   if (!p.startsWith('/api/v1/admin/')) return false;
   if (user.role !== 'ADMIN') {
+    recordAudit(user, 'ACCESS_DENIED', 'ANALYTICS_READ', null, { requiredRole: 'ADMIN', actualRole: user.role });
     fail(res, 403, 'FORBIDDEN', 'You do not have permission to do that.');
     return true;
   }
@@ -206,6 +305,36 @@ export async function handleAdmin(ctx) {
     }
   }
 
+  if (p === '/api/v1/admin/audit-logs' && req.method === 'GET') {
+    const win = parseWindow(q);
+    const action = q.get('action');
+    const userId = q.get('userId');
+    const bad = {};
+    if (!win) bad.from = 'must be an ISO date-time';
+    if (action && !AUDIT_ACTIONS.includes(action)) bad.action = 'invalid';
+    if (userId && !UUID_RE.test(userId)) bad.userId = 'must be a UUID';
+    if (Object.keys(bad).length) {
+      fail(res, 400, 'VALIDATION_ERROR', 'Some parameters are invalid.', bad);
+      return true;
+    }
+    const page = Math.max(0, Number(q.get('page') || 0));
+    const size = Math.min(100, Math.max(1, Number(q.get('size') || 20)));
+    const list = audit
+      .filter((e) => {
+        const at = Date.parse(e.occurredAt);
+        return at >= win.from && at < win.to && (!action || e.action === action) && (!userId || e.actorUserId === userId);
+      })
+      .sort((a, b) => b.id - a.id);
+    send(res, 200, {
+      page,
+      size,
+      totalItems: list.length,
+      totalPages: Math.ceil(list.length / size),
+      items: list.slice(page * size, page * size + size),
+    });
+    return true;
+  }
+
   if (p === '/api/v1/admin/knowledge-gaps' && req.method === 'GET') {
     const page = Math.max(0, Number(q.get('page') || 0));
     const size = Math.min(100, Math.max(1, Number(q.get('size') || 20)));
@@ -253,6 +382,7 @@ export async function handleAdmin(ctx) {
     }
     if ('status' in body) gap.status = body.status;
     if ('notes' in body) gap.notes = body.notes.trim() === '' ? null : body.notes;
+    recordAudit(user, 'KNOWLEDGE_GAP_UPDATED', 'KNOWLEDGE_GAP', gap.id, { ...('status' in body ? { status: body.status } : {}), ...('notes' in body ? { notesChanged: true } : {}) });
     send(res, 200, gap);
     return true;
   }
@@ -264,4 +394,7 @@ export async function handleAdmin(ctx) {
 export function resetAdmin() {
   daily = buildDaily(Date.now());
   gaps = buildGaps(Date.now());
+  audit = null;
+  auditSeq = 0;
+  pendingAudit = [];
 }

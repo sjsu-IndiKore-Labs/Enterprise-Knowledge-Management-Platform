@@ -8,6 +8,7 @@ import {
   ChartIcon,
   FileIcon,
   LayersIcon,
+  ListIcon,
   LogoutIcon,
   QuestionIcon,
   SearchIcon,
@@ -140,6 +141,13 @@ function SidebarNav({ user }: { user: CurrentUser }) {
             className={itemClass(pathname.startsWith('/admin/gaps'))}
           >
             <QuestionIcon /> Knowledge gaps
+          </Link>
+          <Link
+            href="/admin/audit"
+            aria-current={pathname.startsWith('/admin/audit') ? 'page' : undefined}
+            className={itemClass(pathname.startsWith('/admin/audit'))}
+          >
+            <ListIcon /> Audit log
           </Link>
         </div>
       )}

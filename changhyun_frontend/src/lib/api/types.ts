@@ -34,6 +34,9 @@ export type KnowledgeGap = S['KnowledgeGap'];
 export type KnowledgeGapPage = S['KnowledgeGapPage'];
 export type KnowledgeGapStatus = S['KnowledgeGapStatus'];
 export type UpdateKnowledgeGapRequest = S['UpdateKnowledgeGapRequest'];
+export type AuditLog = S['AuditLog'];
+export type AuditLogPage = S['AuditLogPage'];
+export type AuditAction = S['AuditAction'];
 
 /** Values mirror the enums in contracts/openapi/core-api.yaml. */
 export const DEPARTMENT_CODES: DepartmentCode[] = [
@@ -44,7 +47,14 @@ export const DEPARTMENT_CODES: DepartmentCode[] = [
   'LEGAL',
   'MARKETING',
 ];
-export const CATEGORIES: DocumentCategory[] = ['POLICY', 'SOP', 'MANUAL', 'GUIDE', 'REPORT', 'OTHER'];
+export const CATEGORIES: DocumentCategory[] = [
+  'POLICY',
+  'SOP',
+  'MANUAL',
+  'GUIDE',
+  'REPORT',
+  'OTHER',
+];
 export const STATUSES: DocumentStatus[] = ['UPLOADED', 'QUEUED', 'PROCESSING', 'INDEXED', 'FAILED'];
 export const SEARCH_MODES: SearchMode[] = ['HYBRID', 'SEMANTIC', 'KEYWORD'];
 

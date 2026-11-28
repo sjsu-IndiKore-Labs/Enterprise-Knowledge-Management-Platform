@@ -18,7 +18,7 @@
 //     Not found -> the exact "couldn't find" sentence with answered:false. "triggererror" in the message ends the stream
 //     with an `error` event; "trigger502" returns 502 before streaming. Token pace: MOCK_TOKEN_MS (default 25).
 //   - conversations are per user (404 for someone else's), feedback is stored on the assistant message
-//   - admin (mock-server/admin.mjs): analytics summary, queries-over-time, top-queries, top-documents, knowledge gaps (list, status/notes);
+//   - admin (mock-server/admin.mjs): analytics summary, queries-over-time, top-queries, top-documents, knowledge gaps (list, status/notes), audit log (history plus live login / access-denied / gap events);
 //     ADMIN only, 403 for others
 //
 // Dev controls:  POST /__mock/expire-tokens   (next call returns 401)    POST /__mock/reset   (back to seed data)
@@ -28,7 +28,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { handleAdmin, resetAdmin } from './admin.mjs';
+import { handleAdmin, recordAudit, resetAdmin } from './admin.mjs';
 
 const PORT = Number(process.env.PORT || 4010);
 const MAX_BYTES = Number(process.env.MOCK_MAX_UPLOAD_MB || 25) * 1024 * 1024;
@@ -459,9 +459,13 @@ const server = http.createServer(async (req, res) => {
       const b = await readJson(req);
       if (!b || !b.email || !b.password) return fail(res, 400, 'VALIDATION_ERROR', 'Email and password are required.');
       const u = USERS.find((x) => x.email.toLowerCase() === String(b.email).toLowerCase());
-      if (!u || !u.active || b.password !== PASSWORD) return fail(res, 401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+      if (!u || !u.active || b.password !== PASSWORD) {
+        recordAudit(null, 'LOGIN_FAILED', 'USER', null, { email: String(b.email), reason: 'INVALID_CREDENTIALS' });
+        return fail(res, 401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+      }
       const t = crypto.randomBytes(24).toString('hex');
       tokens.set(t, { userId: u.id, epoch: tokenEpoch });
+      recordAudit(u, 'LOGIN_SUCCEEDED', 'USER', u.id, { email: u.email });
       return send(res, 200, { accessToken: t, tokenType: 'Bearer', expiresIn: 3600, user: currentUser(u) });
     }
     if (p === '/api/v1/departments' && req.method === 'GET') return send(res, 200, DEPARTMENTS.map(([code, name]) => ({ code, name })));
@@ -621,7 +625,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 204);
     }
 
-    if (await handleAdmin({ req, res, p, q, user, send, fail, readJson, publicDocs: () => docs.map(publicDoc) })) return;
+    if (await handleAdmin({ req, res, p, q, user, send, fail, readJson, users: USERS, publicDocs: () => docs.map(publicDoc) })) return;
 
     return fail(res, 404, 'NOT_FOUND', `No mock route for ${req.method} ${p}`);
   } catch (e) {

@@ -282,6 +282,44 @@ await t('knowledge gaps: PATCH validates the body, 404 for unknown ids, 403 for 
   assert.equal((await call(url, { token: hrEmp, method: 'PATCH', json: { status: 'OPEN' } })).status, 403);
 });
 
+await t('audit log: newest first, paged, every item has the contract fields', async () => {
+  const r = await call('/api/v1/admin/audit-logs?size=10', { token: admin });
+  assert.equal(r.status, 200); assert.equal(r.body.size, 10); assert.equal(r.body.items.length, 10); assert.ok(r.body.totalItems > 50);
+  assert.ok(r.body.items.every((e, i, a) => typeof e.id === 'number' && e.occurredAt && e.action && (i === 0 || a[i - 1].id > e.id)));
+  assert.ok(r.body.items.every((e, i, a) => i === 0 || a[i - 1].occurredAt >= e.occurredAt));
+  const p2 = await call('/api/v1/admin/audit-logs?size=10&page=1', { token: admin });
+  assert.equal(p2.body.page, 1); assert.ok(p2.body.items[0].id < r.body.items[9].id);
+  assert.equal((await call('/api/v1/admin/audit-logs', { token: hrMgr })).status, 403);
+  assert.equal((await call('/api/v1/admin/audit-logs')).status, 401);
+});
+await t('audit log: filters by action, user and date, and rejects bad values with 400', async () => {
+  const day = 24 * 3600 * 1000;
+  const all = (await call('/api/v1/admin/audit-logs?size=100', { token: admin })).body;
+  const queries = await call('/api/v1/admin/audit-logs?action=QUERY_ASKED&size=100', { token: admin });
+  assert.ok(queries.body.items.length > 0 && queries.body.items.every((e) => e.action === 'QUERY_ASKED' && e.metadata.query));
+  const someone = all.items.find((e) => e.actorUserId).actorUserId;
+  const mine = await call(`/api/v1/admin/audit-logs?userId=${someone}&size=100`, { token: admin });
+  assert.ok(mine.body.items.length > 0 && mine.body.items.every((e) => e.actorUserId === someone));
+  const week = await call(`/api/v1/admin/audit-logs?from=${new Date(Date.now() - 7 * day).toISOString()}&to=${new Date().toISOString()}&size=100`, { token: admin });
+  const quarter = await call(`/api/v1/admin/audit-logs?from=${new Date(Date.now() - 90 * day).toISOString()}&size=100`, { token: admin });
+  assert.ok(week.body.totalItems < quarter.body.totalItems);
+  for (const bad of ['action=NOPE', 'userId=not-a-uuid', 'from=yesterday']) assert.equal((await call(`/api/v1/admin/audit-logs?${bad}`, { token: admin })).status, 400, bad);
+});
+await t('audit log: logins, denied access and gap changes are recorded as they happen', async () => {
+  await call('/api/v1/auth/login', { method: 'POST', json: { email: 'nobody@helios.example.com', password: 'x' } });
+  await call('/api/v1/admin/analytics/summary', { token: hrEmp }); // 403
+  const gap = (await call('/api/v1/admin/knowledge-gaps?size=1', { token: admin })).body.items[0];
+  await call(`/api/v1/admin/knowledge-gaps/${gap.id}`, { token: admin, method: 'PATCH', json: { notes: 'audited' } });
+  const latest = (await call('/api/v1/admin/audit-logs?size=20', { token: admin })).body.items;
+  const failed = latest.find((e) => e.action === 'LOGIN_FAILED' && e.metadata.email === 'nobody@helios.example.com');
+  assert.ok(failed && failed.actorUserId === null && failed.actorEmail === null, 'failed login has no actor');
+  const denied = latest.find((e) => e.action === 'ACCESS_DENIED' && e.actorEmail === 'hannah.hr@helios.example.com');
+  assert.ok(denied && denied.actorRole === 'EMPLOYEE' && denied.actorDepartment === 'HR');
+  const changed = latest.find((e) => e.action === 'KNOWLEDGE_GAP_UPDATED' && e.resourceId === gap.id);
+  assert.ok(changed && changed.actorEmail === 'alice.admin@helios.example.com' && changed.metadata.notesChanged === true);
+  assert.ok(latest.some((e) => e.action === 'LOGIN_SUCCEEDED'));
+});
+
 await t('expire-tokens makes the next call 401', async () => {
   await fetch(`${base}/__mock/expire-tokens`, { method: 'POST' });
   assert.equal((await call('/api/v1/users/me', { token: hrMgr })).status, 401);
