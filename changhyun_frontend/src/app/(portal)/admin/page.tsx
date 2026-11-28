@@ -143,6 +143,7 @@ function Dashboard() {
           />
           <StatTile
             label="Open knowledge gaps"
+            href="/admin/gaps"
             value={s ? formatCount(s.openKnowledgeGaps) : '–'}
             hint={s ? 'Questions without an answer' : undefined}
             tone={s && s.openKnowledgeGaps > 0 ? 'attention' : 'normal'}

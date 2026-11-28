@@ -18,7 +18,8 @@
 //     Not found -> the exact "couldn't find" sentence with answered:false. "triggererror" in the message ends the stream
 //     with an `error` event; "trigger502" returns 502 before streaming. Token pace: MOCK_TOKEN_MS (default 25).
 //   - conversations are per user (404 for someone else's), feedback is stored on the assistant message
-//   - admin (mock-server/admin.mjs): analytics summary, queries-over-time, top-queries, top-documents; ADMIN only, 403 for others
+//   - admin (mock-server/admin.mjs): analytics summary, queries-over-time, top-queries, top-documents, knowledge gaps (list, status/notes);
+//     ADMIN only, 403 for others
 //
 // Dev controls:  POST /__mock/expire-tokens   (next call returns 401)    POST /__mock/reset   (back to seed data)
 
@@ -620,7 +621,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 204);
     }
 
-    if (handleAdmin({ req, res, p, q, user, send, fail, readJson, publicDocs: () => docs.map(publicDoc), openGaps: () => 0 })) return;
+    if (await handleAdmin({ req, res, p, q, user, send, fail, readJson, publicDocs: () => docs.map(publicDoc) })) return;
 
     return fail(res, 404, 'NOT_FOUND', `No mock route for ${req.method} ${p}`);
   } catch (e) {

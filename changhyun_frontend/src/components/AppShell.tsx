@@ -3,7 +3,17 @@
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect } from 'react';
-import { BuildingIcon, ChartIcon, FileIcon, LayersIcon, LogoutIcon, SearchIcon, SparkIcon, UploadIcon } from '@/components/icons';
+import {
+  BuildingIcon,
+  ChartIcon,
+  FileIcon,
+  LayersIcon,
+  LogoutIcon,
+  QuestionIcon,
+  SearchIcon,
+  SparkIcon,
+  UploadIcon,
+} from '@/components/icons';
 import { ConversationList } from '@/components/chat/ConversationList';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { useAuth } from '@/lib/auth/AuthContext';
@@ -123,6 +133,13 @@ function SidebarNav({ user }: { user: CurrentUser }) {
           <div className="px-2.5 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted">Admin</div>
           <Link href="/admin" aria-current={pathname === '/admin' ? 'page' : undefined} className={itemClass(pathname === '/admin')}>
             <ChartIcon /> Dashboard
+          </Link>
+          <Link
+            href="/admin/gaps"
+            aria-current={pathname.startsWith('/admin/gaps') ? 'page' : undefined}
+            className={itemClass(pathname.startsWith('/admin/gaps'))}
+          >
+            <QuestionIcon /> Knowledge gaps
           </Link>
         </div>
       )}

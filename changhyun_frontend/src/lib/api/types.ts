@@ -30,6 +30,10 @@ export type AnalyticsSummary = S['AnalyticsSummary'];
 export type TimeSeriesPoint = S['TimeSeriesPoint'];
 export type TopQuery = S['TopQuery'];
 export type TopDocument = S['TopDocument'];
+export type KnowledgeGap = S['KnowledgeGap'];
+export type KnowledgeGapPage = S['KnowledgeGapPage'];
+export type KnowledgeGapStatus = S['KnowledgeGapStatus'];
+export type UpdateKnowledgeGapRequest = S['UpdateKnowledgeGapRequest'];
 
 /** Values mirror the enums in contracts/openapi/core-api.yaml. */
 export const DEPARTMENT_CODES: DepartmentCode[] = [

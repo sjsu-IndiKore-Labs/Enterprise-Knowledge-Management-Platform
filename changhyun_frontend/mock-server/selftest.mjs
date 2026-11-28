@@ -245,6 +245,43 @@ await t('admin analytics: top-queries and top-documents are ranked and honour li
   assert.ok(d.body.length >= 1 && d.body.length <= 5); assert.ok(d.body.every((x) => x.documentId && x.title && x.department && x.citationCount > 0));
 });
 
+await t('knowledge gaps: list is paged, ranked by how often asked, and filters by status and department', async () => {
+  const all = await call('/api/v1/admin/knowledge-gaps?size=100', { token: admin });
+  assert.equal(all.status, 200); assert.ok(all.body.totalItems >= 10);
+  for (const k of ['id', 'sampleQuery', 'department', 'occurrences', 'status', 'firstSeenAt', 'lastSeenAt']) assert.ok(k in all.body.items[0], k);
+  assert.ok(all.body.items.every((g, i, a) => i === 0 || a[i - 1].occurrences >= g.occurrences));
+  assert.ok(all.body.items.some((g) => /pet insurance/i.test(g.sampleQuery) && g.status === 'OPEN'), 'the demo-script gap is there');
+  const open = await call('/api/v1/admin/knowledge-gaps?status=OPEN&size=100', { token: admin });
+  assert.ok(open.body.items.length > 0 && open.body.items.every((g) => g.status === 'OPEN'));
+  const hr = await call('/api/v1/admin/knowledge-gaps?department=HR&size=100', { token: admin });
+  assert.ok(hr.body.items.length > 0 && hr.body.items.every((g) => g.department === 'HR'));
+  const p1 = await call('/api/v1/admin/knowledge-gaps?size=5&page=1', { token: admin });
+  assert.equal(p1.body.page, 1); assert.equal(p1.body.items.length, 5); assert.equal(p1.body.totalPages, Math.ceil(all.body.totalItems / 5));
+  assert.equal((await call('/api/v1/admin/knowledge-gaps?status=BOGUS', { token: admin })).status, 400);
+  assert.equal((await call('/api/v1/admin/knowledge-gaps', { token: hrMgr })).status, 403);
+});
+await t('knowledge gaps: PATCH changes status and notes, the list and the summary follow', async () => {
+  const before = (await call('/api/v1/admin/analytics/summary', { token: admin })).body.openKnowledgeGaps;
+  const gap = (await call('/api/v1/admin/knowledge-gaps?status=OPEN&size=1', { token: admin })).body.items[0];
+  const r = await call(`/api/v1/admin/knowledge-gaps/${gap.id}`, { token: admin, method: 'PATCH', json: { status: 'IN_PROGRESS', notes: 'HR is writing it' } });
+  assert.equal(r.status, 200); assert.equal(r.body.status, 'IN_PROGRESS'); assert.equal(r.body.notes, 'HR is writing it'); assert.equal(r.body.id, gap.id);
+  const kept = await call(`/api/v1/admin/knowledge-gaps/${gap.id}`, { token: admin, method: 'PATCH', json: { notes: '' } });
+  assert.equal(kept.body.status, 'IN_PROGRESS'); assert.equal(kept.body.notes, null);
+  assert.equal((await call('/api/v1/admin/analytics/summary', { token: admin })).body.openKnowledgeGaps, before - 1);
+  const inProgress = await call('/api/v1/admin/knowledge-gaps?status=IN_PROGRESS&size=100', { token: admin });
+  assert.ok(inProgress.body.items.some((g) => g.id === gap.id));
+});
+await t('knowledge gaps: PATCH validates the body, 404 for unknown ids, 403 for non-admins', async () => {
+  const gap = (await call('/api/v1/admin/knowledge-gaps?size=1', { token: admin })).body.items[0];
+  const url = `/api/v1/admin/knowledge-gaps/${gap.id}`;
+  const badStatus = await call(url, { token: admin, method: 'PATCH', json: { status: 'DONE' } });
+  assert.equal(badStatus.status, 400); assert.equal(badStatus.body.code, 'VALIDATION_ERROR'); assert.ok(badStatus.body.details.status);
+  const longNotes = await call(url, { token: admin, method: 'PATCH', json: { notes: 'x'.repeat(2001) } });
+  assert.equal(longNotes.status, 400); assert.ok(longNotes.body.details.notes);
+  assert.equal((await call('/api/v1/admin/knowledge-gaps/00000000-0000-4000-8000-0000000000ff', { token: admin, method: 'PATCH', json: { status: 'OPEN' } })).status, 404);
+  assert.equal((await call(url, { token: hrEmp, method: 'PATCH', json: { status: 'OPEN' } })).status, 403);
+});
+
 await t('expire-tokens makes the next call 401', async () => {
   await fetch(`${base}/__mock/expire-tokens`, { method: 'POST' });
   assert.equal((await call('/api/v1/users/me', { token: hrMgr })).status, 401);

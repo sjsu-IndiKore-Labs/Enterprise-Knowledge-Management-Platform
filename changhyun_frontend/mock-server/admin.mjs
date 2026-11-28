@@ -62,6 +62,45 @@ function buildDaily(now) {
 let daily = buildDaily(Date.now());
 const KNOWN_DEPTS = Object.keys(DEPT_WEIGHT);
 
+// ---------- knowledge gaps ----------
+const GAP_STATUSES = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'DISMISSED'];
+const HOUR_MS = 3600 * 1000;
+
+// [question as asked, department, times asked, hours since last asked, days since first asked, status, notes]
+const GAP_SEED = [
+  ['Does the company cover pet insurance?', 'HR', 23, 2, 19, 'OPEN', null],
+  ['How do I book a conference room in the Berlin office?', 'GENERAL', 17, 5, 26, 'OPEN', null],
+  ['What is the dress code for client meetings?', 'GENERAL', 14, 20, 30, 'IN_PROGRESS', 'Facilities will send the updated dress code PDF.'],
+  ['Can I expense a standing desk?', 'FINANCE', 12, 31, 12, 'OPEN', null],
+  ['What is the policy on side projects and moonlighting?', 'LEGAL', 11, 48, 40, 'OPEN', 'Legal is reviewing the draft policy.'],
+  ['Which VPN client should I install on a Linux laptop?', 'ENGINEERING', 9, 7, 8, 'OPEN', null],
+  ['How are stock options taxed when I leave the company?', 'FINANCE', 8, 75, 33, 'IN_PROGRESS', null],
+  ['What is the process for a sabbatical?', 'HR', 7, 100, 45, 'OPEN', null],
+  ['Who approves influencer marketing contracts?', 'MARKETING', 6, 130, 21, 'OPEN', null],
+  ['Is there a bike-to-work subsidy?', 'HR', 5, 200, 52, 'RESOLVED', 'Added to the Benefits Guide v3 (page 9).'],
+  ['What is the retention period for Slack messages?', 'LEGAL', 5, 260, 38, 'RESOLVED', 'Covered in the Data Retention Policy, section 4.'],
+  ['What is our brand colour hex code?', 'MARKETING', 4, 300, 60, 'DISMISSED', 'Out of scope: lives in the design system, not in documents.'],
+  ['Where can I find last year’s offsite photos?', 'GENERAL', 3, 410, 70, 'DISMISSED', 'Not a document question.'],
+  ['How do I rotate production database credentials?', 'ENGINEERING', 3, 12, 6, 'OPEN', null],
+  ['Does the on-call stipend apply on public holidays?', 'ENGINEERING', 2, 160, 14, 'OPEN', null],
+];
+
+const gapId = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+function buildGaps(now) {
+  return GAP_SEED.map(([sampleQuery, department, occurrences, lastHoursAgo, firstDaysAgo, status, notes], i) => ({
+    id: gapId(i + 1),
+    sampleQuery,
+    normalizedQuery: sampleQuery.toLowerCase().replace(/[?.!]+$/, '').trim(),
+    department,
+    occurrences,
+    status,
+    notes,
+    firstSeenAt: new Date(now - firstDaysAgo * DAY_MS).toISOString(),
+    lastSeenAt: new Date(now - lastHoursAgo * HOUR_MS).toISOString(),
+  }));
+}
+let gaps = buildGaps(Date.now());
+
 function parseWindow(q) {
   const now = Date.now();
   const to = q.get('to') ? Date.parse(q.get('to')) : now;
@@ -79,8 +118,8 @@ const inWindow = (row, { from, to }) => {
 const sum = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
 
 /** @returns {boolean} true when the request was handled */
-export function handleAdmin(ctx) {
-  const { req, res, p, q, user, send, fail, publicDocs, openGaps } = ctx;
+export async function handleAdmin(ctx) {
+  const { req, res, p, q, user, send, fail, readJson, publicDocs } = ctx;
   if (!p.startsWith('/api/v1/admin/')) return false;
   if (user.role !== 'ADMIN') {
     fail(res, 403, 'FORBIDDEN', 'You do not have permission to do that.');
@@ -111,7 +150,7 @@ export function handleAdmin(ctx) {
         totalDocuments: docs.length,
         indexedDocuments: docs.filter((d) => d.status === 'INDEXED').length,
         failedDocuments: docs.filter((d) => d.status === 'FAILED').length,
-        openKnowledgeGaps: openGaps(),
+        openKnowledgeGaps: gaps.filter((g) => g.status === 'OPEN').length,
         positiveFeedbackRate: total ? 0.82 : null,
         queriesByDepartment,
       });
@@ -167,10 +206,62 @@ export function handleAdmin(ctx) {
     }
   }
 
+  if (p === '/api/v1/admin/knowledge-gaps' && req.method === 'GET') {
+    const page = Math.max(0, Number(q.get('page') || 0));
+    const size = Math.min(100, Math.max(1, Number(q.get('size') || 20)));
+    const status = q.get('status');
+    const dept = q.get('department');
+    if (status && !GAP_STATUSES.includes(status)) {
+      fail(res, 400, 'VALIDATION_ERROR', 'Unknown status.', { status: 'invalid' });
+      return true;
+    }
+    if (dept && !KNOWN_DEPTS.includes(dept)) {
+      fail(res, 400, 'VALIDATION_ERROR', 'Unknown department.', { department: 'invalid' });
+      return true;
+    }
+    const list = gaps
+      .filter((g) => (!status || g.status === status) && (!dept || g.department === dept))
+      .sort((a, b) => b.occurrences - a.occurrences || (a.lastSeenAt < b.lastSeenAt ? 1 : -1));
+    send(res, 200, {
+      page,
+      size,
+      totalItems: list.length,
+      totalPages: Math.ceil(list.length / size),
+      items: list.slice(page * size, page * size + size),
+    });
+    return true;
+  }
+
+  const gapMatch = /^\/api\/v1\/admin\/knowledge-gaps\/([^/]+)$/.exec(p);
+  if (gapMatch && req.method === 'PATCH') {
+    const body = await readJson(req);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      fail(res, 400, 'VALIDATION_ERROR', 'Expected a JSON object.');
+      return true;
+    }
+    const bad = {};
+    if ('status' in body && !GAP_STATUSES.includes(body.status)) bad.status = 'invalid';
+    if ('notes' in body && (typeof body.notes !== 'string' || body.notes.length > 2000)) bad.notes = 'max 2000 characters';
+    if (Object.keys(bad).length) {
+      fail(res, 400, 'VALIDATION_ERROR', 'Some fields are invalid.', bad);
+      return true;
+    }
+    const gap = gaps.find((g) => g.id === gapMatch[1]);
+    if (!gap) {
+      fail(res, 404, 'NOT_FOUND', 'Knowledge gap not found.');
+      return true;
+    }
+    if ('status' in body) gap.status = body.status;
+    if ('notes' in body) gap.notes = body.notes.trim() === '' ? null : body.notes;
+    send(res, 200, gap);
+    return true;
+  }
+
   return false;
 }
 
 /** Called by POST /__mock/reset so the dates move with the clock again. */
 export function resetAdmin() {
   daily = buildDaily(Date.now());
+  gaps = buildGaps(Date.now());
 }
