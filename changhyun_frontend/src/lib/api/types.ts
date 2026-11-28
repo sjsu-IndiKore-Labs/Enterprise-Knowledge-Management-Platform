@@ -26,6 +26,10 @@ export type ConversationDetail = S['ConversationDetail'];
 export type ConversationPage = S['ConversationPage'];
 export type FeedbackRating = S['FeedbackRequest']['rating'];
 export type Permission = NonNullable<CurrentUser['permissions']>[number];
+export type AnalyticsSummary = S['AnalyticsSummary'];
+export type TimeSeriesPoint = S['TimeSeriesPoint'];
+export type TopQuery = S['TopQuery'];
+export type TopDocument = S['TopDocument'];
 
 /** Values mirror the enums in contracts/openapi/core-api.yaml. */
 export const DEPARTMENT_CODES: DepartmentCode[] = [

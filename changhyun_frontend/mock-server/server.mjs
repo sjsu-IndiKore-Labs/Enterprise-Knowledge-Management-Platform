@@ -18,6 +18,7 @@
 //     Not found -> the exact "couldn't find" sentence with answered:false. "triggererror" in the message ends the stream
 //     with an `error` event; "trigger502" returns 502 before streaming. Token pace: MOCK_TOKEN_MS (default 25).
 //   - conversations are per user (404 for someone else's), feedback is stored on the assistant message
+//   - admin (mock-server/admin.mjs): analytics summary, queries-over-time, top-queries, top-documents; ADMIN only, 403 for others
 //
 // Dev controls:  POST /__mock/expire-tokens   (next call returns 401)    POST /__mock/reset   (back to seed data)
 
@@ -26,6 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { handleAdmin, resetAdmin } from './admin.mjs';
 
 const PORT = Number(process.env.PORT || 4010);
 const MAX_BYTES = Number(process.env.MOCK_MAX_UPLOAD_MB || 25) * 1024 * 1024;
@@ -450,7 +452,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
     if (p === '/__files/sample.pdf') { res.writeHead(200, { ...CORS, 'Content-Type': 'application/pdf' }); return res.end(samplePdf()); }
     if (p === '/__mock/expire-tokens' && req.method === 'POST') { tokenEpoch += 1; return send(res, 200, { ok: true, note: 'All tokens are now invalid; the next API call returns 401.' }); }
-    if (p === '/__mock/reset' && req.method === 'POST') { seed(); return send(res, 200, { ok: true }); }
+    if (p === '/__mock/reset' && req.method === 'POST') { seed(); resetAdmin(); return send(res, 200, { ok: true }); }
 
     if (p === '/api/v1/auth/login' && req.method === 'POST') {
       const b = await readJson(req);
@@ -617,6 +619,8 @@ const server = http.createServer(async (req, res) => {
       msg.feedback = b.rating;
       return send(res, 204);
     }
+
+    if (handleAdmin({ req, res, p, q, user, send, fail, readJson, publicDocs: () => docs.map(publicDoc), openGaps: () => 0 })) return;
 
     return fail(res, 404, 'NOT_FOUND', `No mock route for ${req.method} ${p}`);
   } catch (e) {

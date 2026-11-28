@@ -67,7 +67,7 @@ user can't use (based on `GET /api/v1/users/me` → `permissions`).
 - [x] Thumbs up/down feedback per answer
 
 ## Milestone 5 — Admin analytics (Nov 21 – Nov 28)
-- [ ] Dashboard (Recharts): KPI tiles from `/admin/analytics/summary`, queries-over-time line chart, queries by department, top questions, top cited documents
+- [x] Dashboard (Recharts): KPI tiles from `/admin/analytics/summary`, queries-over-time line chart, queries by department, top questions, top cited documents — `/admin`, one date range (7/30/90 days) for every card, chart or table view, sidebar entry and page guard by `ANALYTICS_READ`. Checked in a browser against `pnpm mock` (light, dark, 390 px) and against the real core-api (all four calls 200, empty states, 403 for an employee). Not yet seen with real data: the real backend has no questions because chat does not work there yet. Assumes the API buckets days in UTC (the page says so); still to confirm with Ayushi
 - [ ] Knowledge gaps table with status workflow (OPEN → IN_PROGRESS → RESOLVED/DISMISSED) and notes
 - [ ] Audit log viewer with filters; Users admin page (create user, change role/department, deactivate)
 

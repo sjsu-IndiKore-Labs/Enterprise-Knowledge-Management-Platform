@@ -210,6 +210,41 @@ await t('conversations: delete -> 204, then 404; unauthenticated chat -> 401', a
   assert.equal((await call('/api/v1/conversations')).status, 401);
 });
 
+await t('admin analytics: 403 for MANAGER and EMPLOYEE, 401 without a token', async () => {
+  for (const token of [hrMgr, hrEmp]) {
+    const r = await call('/api/v1/admin/analytics/summary', { token });
+    assert.equal(r.status, 403); assert.equal(r.body.code, 'FORBIDDEN'); assert.ok(r.body.traceId);
+  }
+  assert.equal((await call('/api/v1/admin/analytics/summary')).status, 401);
+});
+await t('admin analytics: summary has every required field and a department breakdown', async () => {
+  const r = await call('/api/v1/admin/analytics/summary', { token: admin });
+  assert.equal(r.status, 200);
+  for (const k of ['totalQueries', 'answeredRate', 'avgLatencyMs', 'activeUsers', 'totalDocuments', 'indexedDocuments', 'openKnowledgeGaps', 'positiveFeedbackRate']) assert.ok(k in r.body, k);
+  assert.ok(r.body.totalQueries > 0 && r.body.answeredRate > 0 && r.body.answeredRate <= 1);
+  assert.equal(Object.values(r.body.queriesByDepartment).reduce((a, b) => a + b, 0), r.body.totalQueries);
+});
+await t('admin analytics: queries-over-time is one point per day, narrows with from/to and department', async () => {
+  const day = 24 * 3600 * 1000;
+  const iso = (ms) => new Date(ms).toISOString();
+  const now = Date.now();
+  const week = await call(`/api/v1/admin/analytics/queries-over-time?from=${iso(now - 7 * day)}&to=${iso(now)}`, { token: admin });
+  assert.equal(week.status, 200); assert.ok(week.body.length >= 7 && week.body.length <= 8);
+  assert.ok(week.body.every((p) => /^\d{4}-\d\d-\d\d$/.test(p.date) && p.queries >= p.unanswered && p.unanswered >= 0));
+  assert.deepEqual(week.body.map((p) => p.date), [...week.body.map((p) => p.date)].sort());
+  const hr = await call(`/api/v1/admin/analytics/queries-over-time?from=${iso(now - 7 * day)}&to=${iso(now)}&department=HR`, { token: admin });
+  assert.ok(hr.body.reduce((n, p) => n + p.queries, 0) < week.body.reduce((n, p) => n + p.queries, 0));
+  assert.equal((await call('/api/v1/admin/analytics/queries-over-time?department=NOPE', { token: admin })).status, 400);
+  assert.equal((await call('/api/v1/admin/analytics/queries-over-time?from=yesterday', { token: admin })).status, 400);
+});
+await t('admin analytics: top-queries and top-documents are ranked and honour limit', async () => {
+  const q = await call('/api/v1/admin/analytics/top-queries?limit=3', { token: admin });
+  assert.equal(q.body.length, 3); assert.ok(q.body[0].count >= q.body[1].count && q.body[1].count >= q.body[2].count);
+  assert.ok(q.body.every((x) => x.query === x.query.toLowerCase() && x.answeredRate >= 0 && x.answeredRate <= 1));
+  const d = await call('/api/v1/admin/analytics/top-documents?limit=5', { token: admin });
+  assert.ok(d.body.length >= 1 && d.body.length <= 5); assert.ok(d.body.every((x) => x.documentId && x.title && x.department && x.citationCount > 0));
+});
+
 await t('expire-tokens makes the next call 401', async () => {
   await fetch(`${base}/__mock/expire-tokens`, { method: 'POST' });
   assert.equal((await call('/api/v1/users/me', { token: hrMgr })).status, 401);
