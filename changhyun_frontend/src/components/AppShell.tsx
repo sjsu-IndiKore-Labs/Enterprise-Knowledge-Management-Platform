@@ -14,6 +14,7 @@ import {
   SearchIcon,
   SparkIcon,
   UploadIcon,
+  UsersIcon,
 } from '@/components/icons';
 import { ConversationList } from '@/components/chat/ConversationList';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -54,6 +55,7 @@ function SidebarNav({ user }: { user: CurrentUser }) {
   const canRead = hasPermission(user, 'DOCUMENT_READ');
   const canWrite = hasPermission(user, 'DOCUMENT_WRITE');
   const canAnalytics = hasPermission(user, 'ANALYTICS_READ');
+  const canUsers = hasPermission(user, 'USER_ADMIN');
   const deptName = (code: string) => departments.find((d) => d.code === code)?.name ?? titleCase(code);
   const deptCodes = user.allowedDepartments ?? [];
   const { chat, conversations, select, startNew, remove } = useChatSession();
@@ -129,26 +131,39 @@ function SidebarNav({ user }: { user: CurrentUser }) {
         </div>
       )}
 
-      {canAnalytics && (
+      {(canAnalytics || canUsers) && (
         <div className="md:pt-2">
           <div className="px-2.5 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-muted">Admin</div>
-          <Link href="/admin" aria-current={pathname === '/admin' ? 'page' : undefined} className={itemClass(pathname === '/admin')}>
-            <ChartIcon /> Dashboard
-          </Link>
-          <Link
-            href="/admin/gaps"
-            aria-current={pathname.startsWith('/admin/gaps') ? 'page' : undefined}
-            className={itemClass(pathname.startsWith('/admin/gaps'))}
-          >
-            <QuestionIcon /> Knowledge gaps
-          </Link>
-          <Link
-            href="/admin/audit"
-            aria-current={pathname.startsWith('/admin/audit') ? 'page' : undefined}
-            className={itemClass(pathname.startsWith('/admin/audit'))}
-          >
-            <ListIcon /> Audit log
-          </Link>
+          {canAnalytics && (
+            <>
+              <Link href="/admin" aria-current={pathname === '/admin' ? 'page' : undefined} className={itemClass(pathname === '/admin')}>
+                <ChartIcon /> Dashboard
+              </Link>
+              <Link
+                href="/admin/gaps"
+                aria-current={pathname.startsWith('/admin/gaps') ? 'page' : undefined}
+                className={itemClass(pathname.startsWith('/admin/gaps'))}
+              >
+                <QuestionIcon /> Knowledge gaps
+              </Link>
+              <Link
+                href="/admin/audit"
+                aria-current={pathname.startsWith('/admin/audit') ? 'page' : undefined}
+                className={itemClass(pathname.startsWith('/admin/audit'))}
+              >
+                <ListIcon /> Audit log
+              </Link>
+            </>
+          )}
+          {canUsers && (
+            <Link
+              href="/admin/users"
+              aria-current={pathname.startsWith('/admin/users') ? 'page' : undefined}
+              className={itemClass(pathname.startsWith('/admin/users'))}
+            >
+              <UsersIcon /> Users
+            </Link>
+          )}
         </div>
       )}
 

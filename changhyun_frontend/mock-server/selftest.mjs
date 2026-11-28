@@ -320,6 +320,57 @@ await t('audit log: logins, denied access and gap changes are recorded as they h
   assert.ok(latest.some((e) => e.action === 'LOGIN_SUCCEEDED'));
 });
 
+await t('users: list is paged, ADMIN only, and never contains a password', async () => {
+  const r = await call('/api/v1/admin/users?size=5', { token: admin });
+  assert.equal(r.status, 200); assert.equal(r.body.items.length, 5); assert.ok(r.body.totalItems >= 12);
+  for (const k of ['id', 'email', 'fullName', 'role', 'department', 'active', 'createdAt']) assert.ok(k in r.body.items[0], k);
+  assert.ok(JSON.stringify(r.body).indexOf('password') === -1);
+  assert.equal((await call('/api/v1/admin/users', { token: hrMgr })).status, 403);
+  assert.equal((await call('/api/v1/admin/users')).status, 401);
+});
+await t('users: create -> 201, the new user can log in with their own password, and it is not returned', async () => {
+  const made = await call('/api/v1/admin/users', { token: admin, method: 'POST', json: { email: 'new.person@helios.example.com', fullName: '  New Person ', password: 'a-long-password-1', role: 'MANAGER', department: 'FINANCE' } });
+  assert.equal(made.status, 201); assert.equal(made.body.fullName, 'New Person'); assert.equal(made.body.active, true); assert.ok(!('password' in made.body));
+  const ok = await call('/api/v1/auth/login', { method: 'POST', json: { email: 'new.person@helios.example.com', password: 'a-long-password-1' } });
+  assert.equal(ok.status, 200); assert.deepEqual(ok.body.user.allowedDepartments, ['GENERAL', 'FINANCE']); assert.ok(ok.body.user.permissions.includes('DOCUMENT_WRITE'));
+  assert.equal((await call('/api/v1/auth/login', { method: 'POST', json: { email: 'new.person@helios.example.com', password: 'Password123!' } })).status, 401, 'the shared seed password does not work for them');
+  const listed = (await call('/api/v1/admin/users?size=100', { token: admin })).body.items;
+  assert.ok(listed.some((u) => u.email === 'new.person@helios.example.com'));
+});
+await t('users: create validates every field (400 with details), and a duplicate e-mail is 409 whatever the case', async () => {
+  const bad = await call('/api/v1/admin/users', { token: admin, method: 'POST', json: { email: 'nope', fullName: ' ', password: 'short', role: 'BOSS', department: 'MOON' } });
+  assert.equal(bad.status, 400); assert.equal(bad.body.code, 'VALIDATION_ERROR');
+  for (const f of ['email', 'fullName', 'password', 'role', 'department']) assert.ok(bad.body.details[f], f);
+  const dup = await call('/api/v1/admin/users', { token: admin, method: 'POST', json: { email: 'NEW.PERSON@helios.example.com', fullName: 'Dup', password: 'a-long-password-1', role: 'EMPLOYEE', department: 'HR' } });
+  assert.equal(dup.status, 409); assert.equal(dup.body.code, 'CONFLICT');
+  assert.equal((await call('/api/v1/admin/users', { token: hrEmp, method: 'POST', json: {} })).status, 403);
+});
+await t('users: PATCH changes role/department/name, deactivating signs the person out, reactivating lets them back in', async () => {
+  const id = (await call('/api/v1/admin/users?size=100', { token: admin })).body.items.find((u) => u.email === 'new.person@helios.example.com').id;
+  const theirs = (await call('/api/v1/auth/login', { method: 'POST', json: { email: 'new.person@helios.example.com', password: 'a-long-password-1' } })).body.accessToken;
+  const up = await call(`/api/v1/admin/users/${id}`, { token: admin, method: 'PATCH', json: { role: 'ADMIN', department: 'LEGAL', fullName: 'Renamed' } });
+  assert.equal(up.status, 200); assert.equal(up.body.role, 'ADMIN'); assert.equal(up.body.department, 'LEGAL'); assert.equal(up.body.fullName, 'Renamed');
+  assert.ok((await call('/api/v1/users/me', { token: theirs })).body.permissions.includes('USER_ADMIN'), 'new permissions apply to the same session');
+  assert.equal((await call(`/api/v1/admin/users/${id}`, { token: admin, method: 'PATCH', json: {} })).status, 200, 'an empty change is allowed');
+  assert.equal((await call(`/api/v1/admin/users/${id}`, { token: admin, method: 'PATCH', json: { active: false } })).body.active, false);
+  assert.equal((await call('/api/v1/users/me', { token: theirs })).status, 401, 'their open session ends');
+  assert.equal((await call('/api/v1/auth/login', { method: 'POST', json: { email: 'new.person@helios.example.com', password: 'a-long-password-1' } })).status, 401);
+  await call(`/api/v1/admin/users/${id}`, { token: admin, method: 'PATCH', json: { active: true } });
+  assert.equal((await call('/api/v1/auth/login', { method: 'POST', json: { email: 'new.person@helios.example.com', password: 'a-long-password-1' } })).status, 200);
+});
+await t('users: PATCH validates, 404 for unknown ids, 403 for non-admins; changes land in the audit log without the password', async () => {
+  const id = (await call('/api/v1/admin/users?size=100', { token: admin })).body.items.find((u) => u.email === 'new.person@helios.example.com').id;
+  const bad = await call(`/api/v1/admin/users/${id}`, { token: admin, method: 'PATCH', json: { role: 'BOSS', active: 'yes', fullName: '' } });
+  assert.equal(bad.status, 400); for (const f of ['role', 'active', 'fullName']) assert.ok(bad.body.details[f], f);
+  assert.equal((await call('/api/v1/admin/users/00000000-0000-4000-8000-0000000000ff', { token: admin, method: 'PATCH', json: { active: false } })).status, 404);
+  assert.equal((await call(`/api/v1/admin/users/${id}`, { token: hrMgr, method: 'PATCH', json: { active: false } })).status, 403);
+  const log = (await call('/api/v1/admin/audit-logs?size=100', { token: admin })).body.items;
+  const created = log.find((e) => e.action === 'USER_CREATED' && e.metadata.email === 'new.person@helios.example.com');
+  const updated = log.find((e) => e.action === 'USER_UPDATED' && e.resourceId === id && e.metadata.changes?.role);
+  assert.ok(created && updated && updated.metadata.changes.role.to === 'ADMIN');
+  assert.ok(!JSON.stringify(log).includes('a-long-password-1'), 'no password in the audit log');
+});
+
 await t('expire-tokens makes the next call 401', async () => {
   await fetch(`${base}/__mock/expire-tokens`, { method: 'POST' });
   assert.equal((await call('/api/v1/users/me', { token: hrMgr })).status, 401);

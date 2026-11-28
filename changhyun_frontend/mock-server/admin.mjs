@@ -2,6 +2,8 @@
 // Data is generated once from a fixed seed so charts look the same on every start.
 // Everything here is ADMIN only: other roles get the 403 body from the contract.
 
+import crypto from 'node:crypto';
+
 const DAY_MS = 24 * 3600 * 1000;
 const HISTORY_DAYS = 90;
 
@@ -61,6 +63,11 @@ function buildDaily(now) {
 
 let daily = buildDaily(Date.now());
 const KNOWN_DEPTS = Object.keys(DEPT_WEIGHT);
+
+// ---------- users ----------
+const ROLES = ['ADMIN', 'MANAGER', 'EMPLOYEE'];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const publicUser = (u) => ({ id: u.id, email: u.email, fullName: u.fullName, role: u.role, department: u.department, active: u.active, createdAt: u.createdAt });
 
 // ---------- audit log ----------
 const AUDIT_ACTIONS = [
@@ -200,7 +207,9 @@ let gaps = buildGaps(Date.now());
 
 function parseWindow(q) {
   const now = Date.now();
-  const to = q.get('to') ? Date.parse(q.get('to')) : now;
+  // Default end = now. "To" is exclusive, so an event recorded in this very millisecond would drop out of the
+  // list it was just added to; a second of slack keeps "do something, then look at the log" reliable.
+  const to = q.get('to') ? Date.parse(q.get('to')) : now + 1000;
   const from = q.get('from') ? Date.parse(q.get('from')) : to - 30 * DAY_MS;
   if (Number.isNaN(from) || Number.isNaN(to)) return null;
   return { from, to };
@@ -303,6 +312,76 @@ export async function handleAdmin(ctx) {
       send(res, 200, list);
       return true;
     }
+  }
+
+  if (p === '/api/v1/admin/users' && req.method === 'GET') {
+    const page = Math.max(0, Number(q.get('page') || 0));
+    const size = Math.min(100, Math.max(1, Number(q.get('size') || 20)));
+    const list = ctx.users.map(publicUser);
+    send(res, 200, { page, size, totalItems: list.length, totalPages: Math.ceil(list.length / size), items: list.slice(page * size, page * size + size) });
+    return true;
+  }
+
+  if (p === '/api/v1/admin/users' && req.method === 'POST') {
+    const body = await readJson(req);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      fail(res, 400, 'VALIDATION_ERROR', 'Expected a JSON object.');
+      return true;
+    }
+    const bad = {};
+    const email = typeof body.email === 'string' ? body.email.trim() : '';
+    if (!EMAIL_RE.test(email)) bad.email = 'Invalid email format';
+    if (typeof body.fullName !== 'string' || !body.fullName.trim()) bad.fullName = 'Full name is required';
+    if (typeof body.password !== 'string' || body.password.length < 10) bad.password = 'Password must be at least 10 characters';
+    if (!ROLES.includes(body.role)) bad.role = 'Invalid role';
+    if (!KNOWN_DEPTS.includes(body.department)) bad.department = 'Invalid department';
+    if (Object.keys(bad).length) {
+      fail(res, 400, 'VALIDATION_ERROR', 'Request validation failed', bad);
+      return true;
+    }
+    if (ctx.users.some((u) => u.email.toLowerCase() === email.toLowerCase())) {
+      fail(res, 409, 'CONFLICT', `A user with email '${email}' already exists`);
+      return true;
+    }
+    const created = { id: crypto.randomUUID(), email, fullName: body.fullName.trim(), role: body.role, department: body.department, active: true, createdAt: new Date().toISOString() };
+    ctx.users.push(created);
+    ctx.passwords.set(created.id, body.password); // never returned, never written to the audit log
+    recordAudit(user, 'USER_CREATED', 'USER', created.id, { email, role: created.role, department: created.department });
+    send(res, 201, publicUser(created));
+    return true;
+  }
+
+  const userMatch = /^\/api\/v1\/admin\/users\/([^/]+)$/.exec(p);
+  if (userMatch && req.method === 'PATCH') {
+    const body = await readJson(req);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      fail(res, 400, 'VALIDATION_ERROR', 'Expected a JSON object.');
+      return true;
+    }
+    const target = ctx.users.find((u) => u.id === userMatch[1]);
+    if (!target) {
+      fail(res, 404, 'USER_NOT_FOUND', `User not found with ID: ${userMatch[1]}`);
+      return true;
+    }
+    const bad = {};
+    if ('fullName' in body && (typeof body.fullName !== 'string' || !body.fullName.trim())) bad.fullName = 'Full name is required';
+    if ('role' in body && !ROLES.includes(body.role)) bad.role = 'Invalid role';
+    if ('department' in body && !KNOWN_DEPTS.includes(body.department)) bad.department = 'Invalid department';
+    if ('active' in body && typeof body.active !== 'boolean') bad.active = 'Must be true or false';
+    if (Object.keys(bad).length) {
+      fail(res, 400, 'VALIDATION_ERROR', 'Request validation failed', bad);
+      return true;
+    }
+    const changes = {};
+    for (const f of ['fullName', 'role', 'department', 'active']) {
+      if (f in body && body[f] !== target[f]) {
+        changes[f] = { from: target[f], to: f === 'fullName' ? body[f].trim() : body[f] };
+        target[f] = f === 'fullName' ? body[f].trim() : body[f];
+      }
+    }
+    if (Object.keys(changes).length) recordAudit(user, 'USER_UPDATED', 'USER', target.id, { email: target.email, changes });
+    send(res, 200, publicUser(target));
+    return true;
   }
 
   if (p === '/api/v1/admin/audit-logs' && req.method === 'GET') {

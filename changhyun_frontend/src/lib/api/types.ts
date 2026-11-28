@@ -37,6 +37,10 @@ export type UpdateKnowledgeGapRequest = S['UpdateKnowledgeGapRequest'];
 export type AuditLog = S['AuditLog'];
 export type AuditLogPage = S['AuditLogPage'];
 export type AuditAction = S['AuditAction'];
+export type User = S['User'];
+export type UserPage = S['UserPage'];
+export type CreateUserRequest = S['CreateUserRequest'];
+export type UpdateUserRequest = S['UpdateUserRequest'];
 
 /** Values mirror the enums in contracts/openapi/core-api.yaml. */
 export const DEPARTMENT_CODES: DepartmentCode[] = [
