@@ -6,6 +6,5 @@ public enum Department {
     ENGINEERING,
     FINANCE,
     LEGAL,
-    MARKETING,
-    OPERATIONS
+    MARKETING
 }

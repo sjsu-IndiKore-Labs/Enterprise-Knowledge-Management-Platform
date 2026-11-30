@@ -34,7 +34,7 @@ public class Document {
     @Builder.Default
     private String fileName = "document.pdf";
 
-    @Column(name = "file_type", nullable = false, length = 64)
+    @Column(name = "file_type", nullable = false, length = 255)
     @Builder.Default
     private String fileType = "application/pdf";
 

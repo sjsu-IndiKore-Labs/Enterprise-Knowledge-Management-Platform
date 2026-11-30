@@ -169,8 +169,7 @@ public class RequestIdFilter extends OncePerRequestFilter {
                     Department.ENGINEERING,
                     Department.FINANCE,
                     Department.LEGAL,
-                    Department.MARKETING,
-                    Department.OPERATIONS);
+                    Department.MARKETING);
         }
         Set<Department> allowed = new LinkedHashSet<>();
         if (userDepartment != null) {
