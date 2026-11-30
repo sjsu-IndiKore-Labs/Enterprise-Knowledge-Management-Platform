@@ -193,7 +193,7 @@ export function UserRow({
             <span>
               Active{' '}
               <span className="text-muted">
-                (untick to deactivate: they are signed out and cannot log in)
+                (untick to deactivate: they cannot log in any more)
               </span>
             </span>
           </label>

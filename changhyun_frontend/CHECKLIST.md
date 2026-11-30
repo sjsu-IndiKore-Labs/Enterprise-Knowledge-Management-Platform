@@ -128,7 +128,7 @@ Same accounts as above. Staging (Manali, AWS): <http://ekm-staging-800774594.us-
 - [ ] Add the same e-mail again in capital letters → "A user with this e-mail already exists." under the field, form stays open
 - [ ] Edit Hannah → role Manager → Save: saves at once; log in as Hannah → she now has the Upload link
 - [ ] Edit Jun → role Admin → Save: **"Are you sure?"** says he will become an admin; changing the role again takes the question away; confirm ("Yes, save it") → saved
-- [ ] Edit Jun → untick Active → Save: asks first ("signed out"); confirm → Deactivated, and he cannot log in; tick Active again → works again without a question
+- [ ] Edit Jun → untick Active → Save: asks first ("no longer be able to log in"); confirm → Deactivated, and he cannot log in; tick Active again → works again without a question
 - [ ] Save stays disabled until something changed; an empty name disables it
 - [ ] Audit log → action "User created" / "User updated": rows are there, Details show e-mail and changes, **no password anywhere**
 - [ ] Employees and managers have no Users link; `/admin/users` shows the no-access panel

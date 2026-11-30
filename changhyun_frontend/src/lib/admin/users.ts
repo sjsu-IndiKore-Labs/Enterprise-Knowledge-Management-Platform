@@ -82,8 +82,7 @@ export function changesOf(user: User, draft: UserDraft): UpdateUserRequest | nul
 
 /** A change that is worth a second question: it takes access away, or gives admin rights. */
 export function riskOf(user: User, change: UpdateUserRequest): string | null {
-  if (change.active === false)
-    return `${user.fullName} will be signed out and will not be able to log in.`;
+  if (change.active === false) return `${user.fullName} will no longer be able to log in.`;
   if (change.role === 'ADMIN')
     return `${user.fullName} will become an admin: all departments, users, analytics and the audit log.`;
   if (user.role === 'ADMIN' && change.role) return `${user.fullName} will lose admin rights.`;

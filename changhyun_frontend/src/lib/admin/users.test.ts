@@ -77,7 +77,7 @@ describe('changesOf', () => {
 
 describe('riskOf', () => {
   it('asks twice for deactivating and for admin rights, in both directions', () => {
-    expect(riskOf(user, { active: false })).toMatch(/signed out/);
+    expect(riskOf(user, { active: false })).toMatch(/no longer be able to log in/);
     expect(riskOf(user, { role: 'ADMIN' })).toMatch(/become an admin/);
     expect(riskOf({ ...user, role: 'ADMIN' }, { role: 'MANAGER' })).toMatch(/lose admin rights/);
   });

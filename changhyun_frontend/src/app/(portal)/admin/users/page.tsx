@@ -52,8 +52,8 @@ function Users() {
         <div>
           <h1 className="text-4xl font-bold tracking-tight">Users</h1>
           <p className="mt-2 max-w-xl text-sm text-muted">
-            Who can sign in, and what they can see. Changes apply to open sessions straight away; a
-            deactivated person is signed out.
+            Who can sign in, and what they can see. A role or department change applies the next
+            time the person signs in; a deactivated person can no longer log in.
           </p>
         </div>
         {!adding && (
