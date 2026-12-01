@@ -8,10 +8,12 @@ import backend.knowledge_api_service.dto.response.LoginResponse;
 import backend.knowledge_api_service.dto.response.UserDto;
 import backend.knowledge_api_service.dto.response.UserPageResponse;
 import backend.knowledge_api_service.entity.UserEntity;
+import backend.knowledge_api_service.exception.ApiException;
 import backend.knowledge_api_service.exception.ConflictException;
 import backend.knowledge_api_service.exception.ForbiddenException;
 import backend.knowledge_api_service.exception.ResourceNotFoundException;
 import backend.knowledge_api_service.exception.UnauthorizedException;
+import org.springframework.http.HttpStatus;
 import backend.knowledge_api_service.filter.RequestIdFilter;
 import backend.knowledge_api_service.model.AuditAction;
 import backend.knowledge_api_service.model.Department;
@@ -183,6 +185,25 @@ public class AuthService {
         requireAdmin("USER_ADMIN");
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("USER_NOT_FOUND", "User not found with ID: " + userId));
+
+        // Prevent admins from demoting or deactivating themselves (self-lockout protection)
+        UUID callerId = RequestIdFilter.getCurrentCaller().userId();
+        if (userId.equals(callerId)) {
+            if (request.getRole() != null && request.getRole() != Role.ADMIN) {
+                throw new ApiException(
+                        HttpStatus.BAD_REQUEST,
+                        "VALIDATION_ERROR",
+                        "You cannot demote yourself from ADMIN",
+                        Map.of("role", "You cannot change this for yourself"));
+            }
+            if (Boolean.FALSE.equals(request.getActive())) {
+                throw new ApiException(
+                        HttpStatus.BAD_REQUEST,
+                        "VALIDATION_ERROR",
+                        "You cannot deactivate your own account",
+                        Map.of("active", "You cannot change this for yourself"));
+            }
+        }
 
         if (request.getFullName() != null && !request.getFullName().isBlank()) {
             user.setFullName(request.getFullName().trim());

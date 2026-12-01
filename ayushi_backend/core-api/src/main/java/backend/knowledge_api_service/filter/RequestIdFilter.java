@@ -1,6 +1,10 @@
 package backend.knowledge_api_service.filter;
 
+import backend.knowledge_api_service.entity.UserEntity;
 import backend.knowledge_api_service.model.Department;
+import backend.knowledge_api_service.repository.UserRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.helios.ekm.common.dto.ErrorResponse;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
@@ -9,15 +13,19 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import javax.crypto.SecretKey;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.*;
 
 @Component
@@ -34,6 +42,19 @@ public class RequestIdFilter extends OncePerRequestFilter {
     @Value("${jwt.secret:local-dev-jwt-secret-change-me-must-be-at-least-32-bytes}")
     private String jwtSecret = "local-dev-jwt-secret-change-me-must-be-at-least-32-bytes";
 
+    private UserRepository userRepository;
+    private ObjectMapper objectMapper;
+
+    @Autowired(required = false)
+    public void setUserRepository(UserRepository userRepository) {
+        this.userRepository = userRepository;
+    }
+
+    @Autowired(required = false)
+    public void setObjectMapper(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper;
+    }
+
     @Override
     protected void doFilterInternal(
             HttpServletRequest request,
@@ -45,11 +66,25 @@ public class RequestIdFilter extends OncePerRequestFilter {
             requestId = UUID.randomUUID().toString();
         }
 
-        CallerInfo caller = resolveCaller(request);
-        CALLER_HOLDER.set(caller);
-        MDC.put(MDC_TRACE_ID, requestId);
-        MDC.put(MDC_USER_ID, caller.userId().toString());
         response.setHeader(HEADER_REQUEST_ID, requestId);
+        MDC.put(MDC_TRACE_ID, requestId);
+
+        CallerInfo caller = resolveCaller(request);
+
+        // Enforce 401 UNAUTHENTICATED on protected /api/v1/** endpoints when token is missing, invalid, expired, or user inactive
+        if (requiresAuthentication(request) && !caller.authenticated()) {
+            MDC.put(MDC_USER_ID, "anonymous");
+            try {
+                writeUnauthorizedResponse(response, requestId);
+            } finally {
+                MDC.remove(MDC_TRACE_ID);
+                MDC.remove(MDC_USER_ID);
+            }
+            return;
+        }
+
+        CALLER_HOLDER.set(caller);
+        MDC.put(MDC_USER_ID, caller.userId().toString());
 
         try {
             filterChain.doFilter(request, response);
@@ -57,6 +92,35 @@ public class RequestIdFilter extends OncePerRequestFilter {
             CALLER_HOLDER.remove();
             MDC.remove(MDC_TRACE_ID);
             MDC.remove(MDC_USER_ID);
+        }
+    }
+
+    private boolean requiresAuthentication(HttpServletRequest request) {
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        String path = request.getRequestURI();
+        if (path == null || !path.startsWith("/api/v1/")) {
+            return false;
+        }
+        return !"/api/v1/auth/login".equals(path);
+    }
+
+    private void writeUnauthorizedResponse(HttpServletResponse response, String traceId) throws IOException {
+        response.setStatus(HttpStatus.UNAUTHORIZED.value());
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        ErrorResponse body = ErrorResponse.builder()
+                .code("UNAUTHENTICATED")
+                .message("Missing, invalid, expired, or deactivated Bearer token")
+                .traceId(traceId)
+                .timestamp(Instant.now())
+                .build();
+        if (objectMapper != null) {
+            response.getWriter().write(objectMapper.writeValueAsString(body));
+        } else {
+            response.getWriter().write(
+                    "{\"code\":\"UNAUTHENTICATED\",\"message\":\"Missing, invalid, expired, or deactivated Bearer token\",\"traceId\":\""
+                            + traceId + "\",\"timestamp\":\"" + Instant.now() + "\"}");
         }
     }
 
@@ -76,7 +140,7 @@ public class RequestIdFilter extends OncePerRequestFilter {
                 "Alice Admin",
                 "ADMIN",
                 Department.GENERAL,
-                List.of(Department.values()),
+                computeAllowedDepartments("ADMIN", Department.GENERAL),
                 true);
     }
 
@@ -111,6 +175,15 @@ public class RequestIdFilter extends OncePerRequestFilter {
                     }
                     String effectiveRole = role != null ? role.toUpperCase(Locale.ROOT) : "EMPLOYEE";
                     Department dept = parseDepartmentOrDefault(deptStr, Department.GENERAL);
+
+                    // Verify user is still active in DB so deactivated users' existing tokens are rejected immediately
+                    if (userRepository != null) {
+                        Optional<UserEntity> dbUser = userRepository.findById(userId);
+                        if (dbUser.isPresent() && !Boolean.TRUE.equals(dbUser.get().getActive())) {
+                            return unauthenticatedCaller();
+                        }
+                    }
+
                     return new CallerInfo(
                             userId,
                             email != null ? email : "user@helios.example.com",
@@ -120,19 +193,13 @@ public class RequestIdFilter extends OncePerRequestFilter {
                             computeAllowedDepartments(effectiveRole, dept),
                             true);
                 } catch (Exception e) {
-                    return new CallerInfo(
-                            DEFAULT_USER_ID,
-                            "unauthenticated",
-                            "Unauthenticated",
-                            "EMPLOYEE",
-                            Department.GENERAL,
-                            List.of(Department.GENERAL),
-                            false);
+                    return unauthenticatedCaller();
                 }
             }
+            return unauthenticatedCaller();
         }
 
-        // Check optional X-User-* headers for dev/testing
+        // Check optional X-User-* headers for test harnesses
         UUID userId = parseUuidOrDefault(request.getHeader("X-User-Id"), DEFAULT_USER_ID);
         String role = request.getHeader("X-User-Role");
         String deptHeader = request.getHeader("X-User-Department");
@@ -150,14 +217,17 @@ public class RequestIdFilter extends OncePerRequestFilter {
                     true);
         }
 
-        // Default dev admin caller when no auth header is sent
+        return unauthenticatedCaller();
+    }
+
+    private static CallerInfo unauthenticatedCaller() {
         return new CallerInfo(
-                userId,
-                "alice.admin@helios.example.com",
-                "Alice Admin",
-                "ADMIN",
+                DEFAULT_USER_ID,
+                "unauthenticated",
+                "Unauthenticated",
+                "EMPLOYEE",
                 Department.GENERAL,
-                List.of(Department.values()),
+                List.of(Department.GENERAL),
                 false);
     }
 
@@ -169,8 +239,7 @@ public class RequestIdFilter extends OncePerRequestFilter {
                     Department.ENGINEERING,
                     Department.FINANCE,
                     Department.LEGAL,
-                    Department.MARKETING,
-                    Department.OPERATIONS);
+                    Department.MARKETING);
         }
         Set<Department> allowed = new LinkedHashSet<>();
         if (userDepartment != null) {

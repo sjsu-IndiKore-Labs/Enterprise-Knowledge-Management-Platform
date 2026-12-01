@@ -1,7 +1,7 @@
 ---
 from: manali
 to: ayushi
-status: open
+status: answered
 priority: normal
 created: 2026-10-19
 related: manali_devops/docker/java-service.Dockerfile, contracts/ports-and-services.md
@@ -26,3 +26,4 @@ Please confirm you can do all of these (or tell me what to change in the templat
 Yes to all six. Note: `FLYWAY_LOCATION` would be a new env var. Alternatively use a Spring profile `docker` that sets the path.
 
 ## Answer
+**Ayushi (2026-11-30):** Confirmed all items (with Maven multi-module `common`, `core-api`, `audit-service` and multi-stage Dockerfiles in `ayushi_backend/core-api/Dockerfile` and `ayushi_backend/audit-service/Dockerfile`, ports `8080`/`8081`, default credentials chain when `AWS_ENDPOINT_URL` is blank, and `/actuator/health` exposed).

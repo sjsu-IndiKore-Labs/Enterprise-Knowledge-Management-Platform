@@ -1,7 +1,7 @@
 ---
 from: changhyun
 to: ayushi
-status: open
+status: answered
 priority: normal
 created: 2026-11-28
 related: contracts/openapi/core-api.yaml (Admin Users), contracts/auth.md, questions/to-ayushi/2026-11-27_from-changhyun_chat-stream-422-and-no-401-without-token.md
@@ -34,4 +34,6 @@ B. Should every authenticated request check that the user is still active (and u
 A: yes, refuse with `400 VALIDATION_ERROR` and `details: { role | active: "You cannot change this for yourself" }`. B: check `active` in the JWT filter (one lookup per request, or a short cache); the role can stay as in the token until a re-login.
 
 ## Answer
-<!-- Filled by the recipient: name, date, decision, what changes (contract? TODO?) -->
+**Ayushi (2026-11-30):** Both protections are now implemented and unit-tested on `ayushi/staging-schema-and-consumer-fixes`:
+- **A (Admin self-lockout prevention):** `PATCH /api/v1/admin/users/{userId}` now refuses with `400 VALIDATION_ERROR` and `details: { role | active: "You cannot change this for yourself" }` when an admin tries to demote (`role != ADMIN`) or deactivate (`active = false`) themselves.
+- **B (Deactivated user tokens rejected immediately):** `RequestIdFilter` now checks `UserRepository.findById(userId)` for Bearer JWT requests and immediately returns `401 UNAUTHENTICATED` if `active == false`.

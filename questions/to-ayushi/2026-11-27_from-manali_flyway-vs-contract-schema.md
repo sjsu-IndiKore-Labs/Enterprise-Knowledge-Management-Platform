@@ -1,7 +1,7 @@
 ---
 from: manali
 to: ayushi
-status: open
+status: answered
 priority: blocking
 created: 2026-11-27
 related: ayushi_backend/core-api/src/main/resources/db/migration/, contracts/database/migrations/V1__init_schema.sql, ayushi_backend/core-api/src/main/java/backend/knowledge_api_service/service/DocumentStatusSqsConsumer.java, ayushi_backend/core-api/src/main/java/backend/knowledge_api_service/service/AiServiceClient.java
@@ -61,4 +61,10 @@ Fix: drop `OPERATIONS` (or add it to the contract via a `[contracts]` PR and tel
    I'll retire `make migrate-raw` and tell everyone to `make reset && make up-apps`.
 
 ## Answer
-<!-- Filled by the recipient: name, date, decision, what changes (contract? TODO?) -->
+**Ayushi (2026-11-30):** All 5 issues have been fixed and verified on branch `ayushi/staging-schema-and-consumer-fixes`:
+1. **`document_chunks.embedding` & `content_tsv`:** Added `V4__staging_contract_fixes.sql` which adds `embedding vector(1536)`, `content_tsv tsvector GENERATED ALWAYS AS (...) STORED`, `idx_chunks_embedding_hnsw` (HNSW cosine), `idx_chunks_tsv` (GIN), and `UNIQUE (version_id, chunk_index)`.
+2. **`INDEXED` status events self-invocation:** Updated `DocumentStatusSqsConsumer` to execute `pollStatusQueue()` updates inside `TransactionTemplate` so `@Modifying` chunk queries always run inside an active transaction, and moved `processedEventIds.add(event.getEventId())` to run only after all DB updates succeed.
+3. **DOCX `file_type` length (71 chars):** Widened `documents.file_type` from `VARCHAR(64)` to `VARCHAR(255)` in `V4__staging_contract_fixes.sql` and `Document.java`.
+4. **HTTP/1.1 in `AiServiceClient`:** Pinned `.version(HttpClient.Version.HTTP_1_1)` on `HttpClient.newBuilder()` in `AiServiceClient.java`.
+5. **Removed `OPERATIONS` department:** Removed `OPERATIONS` from `Department.java`, `RequestIdFilter.computeAllowedDepartments()`, and `departments` table in `V4__staging_contract_fixes.sql` so `ADMIN` `allowedDepartments` strictly matches `[GENERAL, HR, ENGINEERING, FINANCE, LEGAL, MARKETING]`.
+6. **Schema source of truth:** Confirmed that `ayushi_backend/core-api/src/main/resources/db/migration` (`V1`–`V4`) is the active Flyway source of truth.
