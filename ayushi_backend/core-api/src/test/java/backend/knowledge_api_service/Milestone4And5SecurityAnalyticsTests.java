@@ -4,6 +4,7 @@ import backend.knowledge_api_service.config.JacksonConfig;
 import backend.knowledge_api_service.dto.request.*;
 import backend.knowledge_api_service.dto.response.*;
 import backend.knowledge_api_service.entity.*;
+import backend.knowledge_api_service.exception.ApiException;
 import backend.knowledge_api_service.exception.ForbiddenException;
 import backend.knowledge_api_service.exception.RateLimitExceededException;
 import backend.knowledge_api_service.exception.ResourceNotFoundException;
@@ -20,6 +21,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
+import org.springframework.mock.web.MockFilterChain;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -179,6 +183,42 @@ class Milestone4And5SecurityAnalyticsTests {
                 .isInstanceOf(UnauthorizedException.class);
         assertThat(auditEventPublisher.getPublishedEvents())
                 .anyMatch(e -> "LOGIN_FAILED".equals(e.getAction()));
+    }
+
+    @Test
+    @DisplayName("M4: Protected routes reject missing/deactivated tokens with 401 and admin cannot demote/deactivate self")
+    void unauthenticated401DeactivatedTokenAndAdminSelfLockout() throws Exception {
+        RequestIdFilter filter = new RequestIdFilter();
+        filter.setUserRepository(createUserRepositoryProxy());
+        filter.setObjectMapper(objectMapper);
+
+        // 1. Missing Authorization header on GET /api/v1/documents -> 401 UNAUTHENTICATED
+        MockHttpServletRequest noAuthReq = new MockHttpServletRequest("GET", "/api/v1/documents");
+        MockHttpServletResponse noAuthRes = new MockHttpServletResponse();
+        filter.doFilter(noAuthReq, noAuthRes, new MockFilterChain());
+        assertThat(noAuthRes.getStatus()).isEqualTo(401);
+        assertThat(noAuthRes.getContentAsString()).contains("UNAUTHENTICATED");
+
+        // 2. Deactivated user's existing Bearer JWT -> 401 UNAUTHENTICATED immediately
+        LoginResponse hannahLogin = authService.login(new LoginRequest("hannah.hr@helios.example.com", "Password123!"));
+        UUID hannahId = hannahLogin.getUser().getId();
+        usersStore.get(hannahId).setActive(false);
+
+        MockHttpServletRequest revokedReq = new MockHttpServletRequest("GET", "/api/v1/documents");
+        revokedReq.addHeader("Authorization", "Bearer " + hannahLogin.getAccessToken());
+        MockHttpServletResponse revokedRes = new MockHttpServletResponse();
+        filter.doFilter(revokedReq, revokedRes, new MockFilterChain());
+        assertThat(revokedRes.getStatus()).isEqualTo(401);
+
+        // 3. Admin trying to demote or deactivate themselves -> 400 VALIDATION_ERROR
+        UUID aliceId = UUID.fromString("11111111-1111-4111-8111-000000000001");
+        setCaller("alice.admin@helios.example.com", "ADMIN", Department.GENERAL);
+        assertThatThrownBy(() -> authService.updateUser(aliceId, UpdateUserRequest.builder().role(Role.EMPLOYEE).build()))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("demote");
+        assertThatThrownBy(() -> authService.updateUser(aliceId, UpdateUserRequest.builder().active(false).build()))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("deactivate");
     }
 
     @Test

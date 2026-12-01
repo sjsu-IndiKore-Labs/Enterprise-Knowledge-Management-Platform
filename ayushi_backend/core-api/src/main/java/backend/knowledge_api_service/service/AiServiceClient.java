@@ -130,6 +130,7 @@ public class AiServiceClient {
                     continue;
                 }
 
+                log.error("ai-service returned HTTP {} from {}: responseBody={}", status, url, response.body());
                 throw new UpstreamServiceException(
                         "ai-service returned HTTP " + status + " from " + url);
             } catch (UpstreamServiceException use) {
@@ -264,7 +265,8 @@ public class AiServiceClient {
         private UUID queryId;
         private String query;
         private List<Department> allowedDepartments;
-        private List<HistoryMessage> history;
+        @Builder.Default
+        private List<HistoryMessage> history = new ArrayList<>();
         @Builder.Default
         private Integer topK = 6;
     }

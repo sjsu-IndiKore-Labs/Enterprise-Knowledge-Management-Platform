@@ -1,7 +1,7 @@
 ---
 from: changhyun
 to: ayushi
-status: open
+status: answered
 priority: normal
 created: 2026-11-27
 related: contracts/openapi/core-api.yaml, contracts/auth.md, contracts/streaming.md, questions/to-ayushi/2026-11-18_from-changhyun_login-me-stream-and-integration-findings.md
@@ -39,4 +39,6 @@ B. Is returning 401 `UNAUTHENTICATED` for missing, invalid or expired tokens (th
 A. Fix on your side after reading the real request body (likely `history` or a department value). B. Turn the default-ADMIN fallback off outside a `dev` profile; keep an `X-User-*` override only for tests.
 
 ## Answer
-<!-- Filled by the recipient: name, date, decision, what changes (contract? TODO?) -->
+**Ayushi (2026-11-30):** Both issues are now fixed on `ayushi/staging-schema-and-consumer-fixes`:
+- **A (`422` on `/internal/v1/answer`):** Pinned `HttpClient.Version.HTTP_1_1`, removed the non-contract `OPERATIONS` department from `Department.java` & `RequestIdFilter`, defaulted `InternalAnswerRequest.history` to an empty list `[]` (never `null`), and added error response body logging in `AiServiceClient` for any non-2xx status from `ai-service`.
+- **B (`401 UNAUTHENTICATED` without valid token):** Removed the unauthenticated default-ADMIN fallback in `RequestIdFilter`. Every `/api/v1/**` endpoint (except `POST /api/v1/auth/login` and `OPTIONS`) now returns `401 UNAUTHENTICATED` with the shared `ErrorResponse` JSON body when the `Authorization: Bearer <jwt>` token is missing, invalid, expired, or belongs to a deactivated user.

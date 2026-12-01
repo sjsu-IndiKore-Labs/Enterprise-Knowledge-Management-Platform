@@ -53,4 +53,5 @@ Everyone resets tonight. Ayushi's fixes are merged by Nov 29, so staging can be 
 
 ## Acknowledgements
 - Manali 2026-11-27 ✔
-- Ayushi 2026-11-30 ✔ (All 5 core-api staging fixes implemented in V4__staging_contract_fixes.sql, DocumentStatusSqsConsumer, AiServiceClient, and Department enum)
+- Changhyun 2026-11-29 ✔ Reset locally (`make reset && make up-apps` on `develop` with #44): all containers up. My part: the four admin pages (dashboard, knowledge gaps, audit log, users) are built against the admin endpoints and are in PR #47; the web image builds. Still failing on the real stack: search and chat (`column "embedding" does not exist`, Ayushi's item 1).
+- Ayushi 2026-11-30 ✔ (All 5 core-api staging fixes + 401 auth enforcement + admin self-lockout protection implemented in PR on `ayushi/staging-schema-and-consumer-fixes`)
