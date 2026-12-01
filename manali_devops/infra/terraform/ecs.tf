@@ -34,9 +34,16 @@ locals {
     AWS_REGION = var.aws_region
     # The AI image defaults to LocalStack for local development. Explicitly
     # clear local-only AWS settings in ECS so the SDK uses the task role.
-    AWS_ENDPOINT_URL          = ""
-    AWS_ACCESS_KEY_ID         = ""
-    AWS_SECRET_ACCESS_KEY     = ""
+    AWS_ENDPOINT_URL      = ""
+    AWS_ACCESS_KEY_ID     = ""
+    AWS_SECRET_ACCESS_KEY = ""
+    # The AWS SDKs (Java v2, boto3) also read AWS_ENDPOINT_URL themselves, and the Java SDK fails on "" with
+    # "Custom endpoint `` was not a valid URI" (core-api then silently skipped S3 + SQS on 2026-11-30).
+    # The apps still need "" so they don't fall back to their LocalStack default. The SDKs check the
+    # service-specific variables first, so point those at the real regional endpoints.
+    # (AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=true did not help the Java SDK and would also disable these.)
+    AWS_ENDPOINT_URL_S3       = "https://s3.${var.aws_region}.amazonaws.com"
+    AWS_ENDPOINT_URL_SQS      = "https://sqs.${var.aws_region}.amazonaws.com"
     S3_DOCUMENTS_BUCKET       = aws_s3_bucket.documents.bucket
     SQS_DOCUMENT_INGEST_QUEUE = try(aws_sqs_queue.this["document-ingest"].name, "")
     SQS_DOCUMENT_STATUS_QUEUE = try(aws_sqs_queue.this["document-status"].name, "")

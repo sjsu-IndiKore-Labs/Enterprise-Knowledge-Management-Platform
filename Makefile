@@ -10,7 +10,7 @@ AJV := npx --yes -p ajv-cli@5 -p ajv-formats@3 ajv validate --spec=draft2020 --s
 
 .PHONY: help env validate-local validate-localstack up up-apps down reset logs ps seed migrate-raw psql mock-core-api mock-ai-service mocks lint-contracts \
         corpus ingest-corpus questions send-test-ingest test-devops test-integration test-docker smoke \
-        tf-init tf-fmt tf-validate tf-test tf-plan tf-apply deploy aws-sleep aws-wake
+        tf-init tf-fmt tf-validate tf-test tf-plan tf-apply deploy staging-release aws-sleep aws-wake jenkins-up jenkins-down
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -129,8 +129,18 @@ deploy: ## Build, push and deploy TAG (default HEAD) to $(TF_ENV) from your mach
 	ECR_REGISTRY=$(REGISTRY) manali_devops/scripts/build-push.sh $(TF_ENV) $(TAG) | tee /tmp/ekm-build.log
 	manali_devops/scripts/ecs-deploy.sh $(TF_ENV) $(TAG) $$(grep '^PUSHED:' /tmp/ekm-build.log | cut -d' ' -f2- | sed 's/ai-service/ai-service ai-worker/')
 
+staging-release: ## Preflight (AWS session, OpenAI key set), deploy TAG, wait, run demo_check (INGEST=1 also uploads the corpus)
+	TF_ENV=$(TF_ENV) TAG=$(TAG) PY=$(PY) INGEST=$(INGEST) manali_devops/scripts/staging-release.sh
+
 aws-sleep: ## Scale staging ECS to 0 and stop RDS (save money when idle)
 	manali_devops/scripts/staging-power.sh down $(TF_ENV)
 
 aws-wake: ## Start RDS and scale staging ECS back to 1
 	manali_devops/scripts/staging-power.sh up $(TF_ENV)
+
+# ---------------------------------------------------------------- Jenkins (local, course requirement)
+jenkins-up: ## Local Jenkins on http://localhost:8090 (admin / JENKINS_ADMIN_PASSWORD, default admin), job 'ekm' builds the current branch
+	JENKINS_BRANCH=$$(git rev-parse --abbrev-ref HEAD) $(COMPOSE) -f manali_devops/jenkins/docker-compose.yml up -d --build --wait
+
+jenkins-down: ## Stop local Jenkins (keeps its volume)
+	$(COMPOSE) -f manali_devops/jenkins/docker-compose.yml down

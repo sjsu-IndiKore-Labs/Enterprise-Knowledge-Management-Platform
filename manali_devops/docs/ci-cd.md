@@ -30,10 +30,14 @@ Because the CD clones the **latest** task definition revision, env/secret change
 
 ## Running Jenkins locally (for the course requirement)
 ```bash
-docker run -d --name jenkins -p 8090:8080 -v jenkins_home:/var/jenkins_home \
-  -v /var/run/docker.sock:/var/run/docker.sock jenkins/jenkins:lts-jdk21
-docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
+make jenkins-up      # http://localhost:8090, user admin, password $JENKINS_ADMIN_PASSWORD (default: admin)
+make jenkins-down
 ```
-Install the suggested plugins + *Pipeline*, *Docker Pipeline*, *JUnit*. Create a Pipeline job → *Pipeline script from SCM* →
-this repo, branch `main`, Script Path `manali_devops/jenkins/Jenkinsfile`. The agent needs docker CLI, aws CLI, jq, python3, node 20.
-For deploys give Jenkins AWS credentials with the same permissions as the GitHub deploy role (never an admin key).
+`manali_devops/jenkins/` holds a Dockerfile (Jenkins LTS + docker CLI/buildx/compose, aws CLI v2, jq, python3, node 20, make),
+`plugins.txt`, and `casc.yaml` (Configuration as Code). No setup wizard: the job **`ekm`** exists on boot and reads
+`manali_devops/jenkins/Jenkinsfile` from this repo, mounted read-only at `/repo`, on the branch that was checked out when
+you ran `make jenkins-up`. Jenkins only sees **committed** work. Builds use the host Docker through the socket, so the
+container runs as root and listens on 127.0.0.1 only. Use it on your laptop, never on a shared host.
+
+Push/Deploy stages run only on `main` with `DEPLOY=true`. For deploys give Jenkins AWS credentials with the same
+permissions as the GitHub deploy role (never an admin key).

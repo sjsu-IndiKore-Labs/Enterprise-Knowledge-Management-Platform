@@ -1,0 +1,37 @@
+# Jenkins Configuration as Code for the local controller. Owner: Manali.
+# One admin user (password from JENKINS_ADMIN_PASSWORD) and one pipeline job reading
+# manali_devops/jenkins/Jenkinsfile from the repo mounted read-only at /repo.
+jenkins:
+  systemMessage: "EKM local Jenkins. Job 'ekm' runs manali_devops/jenkins/Jenkinsfile from /repo (branch ${JENKINS_BRANCH})."
+  numExecutors: 2
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: ${JENKINS_ADMIN_PASSWORD}
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+
+unclassified:
+  location:
+    url: http://localhost:8090/
+
+jobs:
+  - script: >
+      pipelineJob('ekm') {
+        description('EKM CI pipeline (same stages as GitHub Actions). DEPLOY only acts on main.')
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('file:///repo') }
+                branch('*/${JENKINS_BRANCH}')
+              }
+            }
+            scriptPath('manali_devops/jenkins/Jenkinsfile')
+            lightweight(false)
+          }
+        }
+      }
