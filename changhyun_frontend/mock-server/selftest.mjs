@@ -210,6 +210,167 @@ await t('conversations: delete -> 204, then 404; unauthenticated chat -> 401', a
   assert.equal((await call('/api/v1/conversations')).status, 401);
 });
 
+await t('admin analytics: 403 for MANAGER and EMPLOYEE, 401 without a token', async () => {
+  for (const token of [hrMgr, hrEmp]) {
+    const r = await call('/api/v1/admin/analytics/summary', { token });
+    assert.equal(r.status, 403); assert.equal(r.body.code, 'FORBIDDEN'); assert.ok(r.body.traceId);
+  }
+  assert.equal((await call('/api/v1/admin/analytics/summary')).status, 401);
+});
+await t('admin analytics: summary has every required field and a department breakdown', async () => {
+  const r = await call('/api/v1/admin/analytics/summary', { token: admin });
+  assert.equal(r.status, 200);
+  for (const k of ['totalQueries', 'answeredRate', 'avgLatencyMs', 'activeUsers', 'totalDocuments', 'indexedDocuments', 'openKnowledgeGaps', 'positiveFeedbackRate']) assert.ok(k in r.body, k);
+  assert.ok(r.body.totalQueries > 0 && r.body.answeredRate > 0 && r.body.answeredRate <= 1);
+  assert.equal(Object.values(r.body.queriesByDepartment).reduce((a, b) => a + b, 0), r.body.totalQueries);
+});
+await t('admin analytics: queries-over-time is one point per day, narrows with from/to and department', async () => {
+  const day = 24 * 3600 * 1000;
+  const iso = (ms) => new Date(ms).toISOString();
+  const now = Date.now();
+  const week = await call(`/api/v1/admin/analytics/queries-over-time?from=${iso(now - 7 * day)}&to=${iso(now)}`, { token: admin });
+  assert.equal(week.status, 200); assert.ok(week.body.length >= 7 && week.body.length <= 8);
+  assert.ok(week.body.every((p) => /^\d{4}-\d\d-\d\d$/.test(p.date) && p.queries >= p.unanswered && p.unanswered >= 0));
+  assert.deepEqual(week.body.map((p) => p.date), [...week.body.map((p) => p.date)].sort());
+  const hr = await call(`/api/v1/admin/analytics/queries-over-time?from=${iso(now - 7 * day)}&to=${iso(now)}&department=HR`, { token: admin });
+  assert.ok(hr.body.reduce((n, p) => n + p.queries, 0) < week.body.reduce((n, p) => n + p.queries, 0));
+  assert.equal((await call('/api/v1/admin/analytics/queries-over-time?department=NOPE', { token: admin })).status, 400);
+  assert.equal((await call('/api/v1/admin/analytics/queries-over-time?from=yesterday', { token: admin })).status, 400);
+});
+await t('admin analytics: top-queries and top-documents are ranked and honour limit', async () => {
+  const q = await call('/api/v1/admin/analytics/top-queries?limit=3', { token: admin });
+  assert.equal(q.body.length, 3); assert.ok(q.body[0].count >= q.body[1].count && q.body[1].count >= q.body[2].count);
+  assert.ok(q.body.every((x) => x.query === x.query.toLowerCase() && x.answeredRate >= 0 && x.answeredRate <= 1));
+  const d = await call('/api/v1/admin/analytics/top-documents?limit=5', { token: admin });
+  assert.ok(d.body.length >= 1 && d.body.length <= 5); assert.ok(d.body.every((x) => x.documentId && x.title && x.department && x.citationCount > 0));
+});
+
+await t('knowledge gaps: list is paged, ranked by how often asked, and filters by status and department', async () => {
+  const all = await call('/api/v1/admin/knowledge-gaps?size=100', { token: admin });
+  assert.equal(all.status, 200); assert.ok(all.body.totalItems >= 10);
+  for (const k of ['id', 'sampleQuery', 'department', 'occurrences', 'status', 'firstSeenAt', 'lastSeenAt']) assert.ok(k in all.body.items[0], k);
+  assert.ok(all.body.items.every((g, i, a) => i === 0 || a[i - 1].occurrences >= g.occurrences));
+  assert.ok(all.body.items.some((g) => /pet insurance/i.test(g.sampleQuery) && g.status === 'OPEN'), 'the demo-script gap is there');
+  const open = await call('/api/v1/admin/knowledge-gaps?status=OPEN&size=100', { token: admin });
+  assert.ok(open.body.items.length > 0 && open.body.items.every((g) => g.status === 'OPEN'));
+  const hr = await call('/api/v1/admin/knowledge-gaps?department=HR&size=100', { token: admin });
+  assert.ok(hr.body.items.length > 0 && hr.body.items.every((g) => g.department === 'HR'));
+  const p1 = await call('/api/v1/admin/knowledge-gaps?size=5&page=1', { token: admin });
+  assert.equal(p1.body.page, 1); assert.equal(p1.body.items.length, 5); assert.equal(p1.body.totalPages, Math.ceil(all.body.totalItems / 5));
+  assert.equal((await call('/api/v1/admin/knowledge-gaps?status=BOGUS', { token: admin })).status, 400);
+  assert.equal((await call('/api/v1/admin/knowledge-gaps', { token: hrMgr })).status, 403);
+});
+await t('knowledge gaps: PATCH changes status and notes, the list and the summary follow', async () => {
+  const before = (await call('/api/v1/admin/analytics/summary', { token: admin })).body.openKnowledgeGaps;
+  const gap = (await call('/api/v1/admin/knowledge-gaps?status=OPEN&size=1', { token: admin })).body.items[0];
+  const r = await call(`/api/v1/admin/knowledge-gaps/${gap.id}`, { token: admin, method: 'PATCH', json: { status: 'IN_PROGRESS', notes: 'HR is writing it' } });
+  assert.equal(r.status, 200); assert.equal(r.body.status, 'IN_PROGRESS'); assert.equal(r.body.notes, 'HR is writing it'); assert.equal(r.body.id, gap.id);
+  const kept = await call(`/api/v1/admin/knowledge-gaps/${gap.id}`, { token: admin, method: 'PATCH', json: { notes: '' } });
+  assert.equal(kept.body.status, 'IN_PROGRESS'); assert.equal(kept.body.notes, null);
+  assert.equal((await call('/api/v1/admin/analytics/summary', { token: admin })).body.openKnowledgeGaps, before - 1);
+  const inProgress = await call('/api/v1/admin/knowledge-gaps?status=IN_PROGRESS&size=100', { token: admin });
+  assert.ok(inProgress.body.items.some((g) => g.id === gap.id));
+});
+await t('knowledge gaps: PATCH validates the body, 404 for unknown ids, 403 for non-admins', async () => {
+  const gap = (await call('/api/v1/admin/knowledge-gaps?size=1', { token: admin })).body.items[0];
+  const url = `/api/v1/admin/knowledge-gaps/${gap.id}`;
+  const badStatus = await call(url, { token: admin, method: 'PATCH', json: { status: 'DONE' } });
+  assert.equal(badStatus.status, 400); assert.equal(badStatus.body.code, 'VALIDATION_ERROR'); assert.ok(badStatus.body.details.status);
+  const longNotes = await call(url, { token: admin, method: 'PATCH', json: { notes: 'x'.repeat(2001) } });
+  assert.equal(longNotes.status, 400); assert.ok(longNotes.body.details.notes);
+  assert.equal((await call('/api/v1/admin/knowledge-gaps/00000000-0000-4000-8000-0000000000ff', { token: admin, method: 'PATCH', json: { status: 'OPEN' } })).status, 404);
+  assert.equal((await call(url, { token: hrEmp, method: 'PATCH', json: { status: 'OPEN' } })).status, 403);
+});
+
+await t('audit log: newest first, paged, every item has the contract fields', async () => {
+  const r = await call('/api/v1/admin/audit-logs?size=10', { token: admin });
+  assert.equal(r.status, 200); assert.equal(r.body.size, 10); assert.equal(r.body.items.length, 10); assert.ok(r.body.totalItems > 50);
+  assert.ok(r.body.items.every((e, i, a) => typeof e.id === 'number' && e.occurredAt && e.action && (i === 0 || a[i - 1].id > e.id)));
+  assert.ok(r.body.items.every((e, i, a) => i === 0 || a[i - 1].occurredAt >= e.occurredAt));
+  const p2 = await call('/api/v1/admin/audit-logs?size=10&page=1', { token: admin });
+  assert.equal(p2.body.page, 1); assert.ok(p2.body.items[0].id < r.body.items[9].id);
+  assert.equal((await call('/api/v1/admin/audit-logs', { token: hrMgr })).status, 403);
+  assert.equal((await call('/api/v1/admin/audit-logs')).status, 401);
+});
+await t('audit log: filters by action, user and date, and rejects bad values with 400', async () => {
+  const day = 24 * 3600 * 1000;
+  const all = (await call('/api/v1/admin/audit-logs?size=100', { token: admin })).body;
+  const queries = await call('/api/v1/admin/audit-logs?action=QUERY_ASKED&size=100', { token: admin });
+  assert.ok(queries.body.items.length > 0 && queries.body.items.every((e) => e.action === 'QUERY_ASKED' && e.metadata.query));
+  const someone = all.items.find((e) => e.actorUserId).actorUserId;
+  const mine = await call(`/api/v1/admin/audit-logs?userId=${someone}&size=100`, { token: admin });
+  assert.ok(mine.body.items.length > 0 && mine.body.items.every((e) => e.actorUserId === someone));
+  const week = await call(`/api/v1/admin/audit-logs?from=${new Date(Date.now() - 7 * day).toISOString()}&to=${new Date().toISOString()}&size=100`, { token: admin });
+  const quarter = await call(`/api/v1/admin/audit-logs?from=${new Date(Date.now() - 90 * day).toISOString()}&size=100`, { token: admin });
+  assert.ok(week.body.totalItems < quarter.body.totalItems);
+  for (const bad of ['action=NOPE', 'userId=not-a-uuid', 'from=yesterday']) assert.equal((await call(`/api/v1/admin/audit-logs?${bad}`, { token: admin })).status, 400, bad);
+});
+await t('audit log: logins, denied access and gap changes are recorded as they happen', async () => {
+  await call('/api/v1/auth/login', { method: 'POST', json: { email: 'nobody@helios.example.com', password: 'x' } });
+  await call('/api/v1/admin/analytics/summary', { token: hrEmp }); // 403
+  const gap = (await call('/api/v1/admin/knowledge-gaps?size=1', { token: admin })).body.items[0];
+  await call(`/api/v1/admin/knowledge-gaps/${gap.id}`, { token: admin, method: 'PATCH', json: { notes: 'audited' } });
+  const latest = (await call('/api/v1/admin/audit-logs?size=20', { token: admin })).body.items;
+  const failed = latest.find((e) => e.action === 'LOGIN_FAILED' && e.metadata.email === 'nobody@helios.example.com');
+  assert.ok(failed && failed.actorUserId === null && failed.actorEmail === null, 'failed login has no actor');
+  const denied = latest.find((e) => e.action === 'ACCESS_DENIED' && e.actorEmail === 'hannah.hr@helios.example.com');
+  assert.ok(denied && denied.actorRole === 'EMPLOYEE' && denied.actorDepartment === 'HR');
+  const changed = latest.find((e) => e.action === 'KNOWLEDGE_GAP_UPDATED' && e.resourceId === gap.id);
+  assert.ok(changed && changed.actorEmail === 'alice.admin@helios.example.com' && changed.metadata.notesChanged === true);
+  assert.ok(latest.some((e) => e.action === 'LOGIN_SUCCEEDED'));
+});
+
+await t('users: list is paged, ADMIN only, and never contains a password', async () => {
+  const r = await call('/api/v1/admin/users?size=5', { token: admin });
+  assert.equal(r.status, 200); assert.equal(r.body.items.length, 5); assert.ok(r.body.totalItems >= 12);
+  for (const k of ['id', 'email', 'fullName', 'role', 'department', 'active', 'createdAt']) assert.ok(k in r.body.items[0], k);
+  assert.ok(JSON.stringify(r.body).indexOf('password') === -1);
+  assert.equal((await call('/api/v1/admin/users', { token: hrMgr })).status, 403);
+  assert.equal((await call('/api/v1/admin/users')).status, 401);
+});
+await t('users: create -> 201, the new user can log in with their own password, and it is not returned', async () => {
+  const made = await call('/api/v1/admin/users', { token: admin, method: 'POST', json: { email: 'new.person@helios.example.com', fullName: '  New Person ', password: 'a-long-password-1', role: 'MANAGER', department: 'FINANCE' } });
+  assert.equal(made.status, 201); assert.equal(made.body.fullName, 'New Person'); assert.equal(made.body.active, true); assert.ok(!('password' in made.body));
+  const ok = await call('/api/v1/auth/login', { method: 'POST', json: { email: 'new.person@helios.example.com', password: 'a-long-password-1' } });
+  assert.equal(ok.status, 200); assert.deepEqual(ok.body.user.allowedDepartments, ['GENERAL', 'FINANCE']); assert.ok(ok.body.user.permissions.includes('DOCUMENT_WRITE'));
+  assert.equal((await call('/api/v1/auth/login', { method: 'POST', json: { email: 'new.person@helios.example.com', password: 'Password123!' } })).status, 401, 'the shared seed password does not work for them');
+  const listed = (await call('/api/v1/admin/users?size=100', { token: admin })).body.items;
+  assert.ok(listed.some((u) => u.email === 'new.person@helios.example.com'));
+});
+await t('users: create validates every field (400 with details), and a duplicate e-mail is 409 whatever the case', async () => {
+  const bad = await call('/api/v1/admin/users', { token: admin, method: 'POST', json: { email: 'nope', fullName: ' ', password: 'short', role: 'BOSS', department: 'MOON' } });
+  assert.equal(bad.status, 400); assert.equal(bad.body.code, 'VALIDATION_ERROR');
+  for (const f of ['email', 'fullName', 'password', 'role', 'department']) assert.ok(bad.body.details[f], f);
+  const dup = await call('/api/v1/admin/users', { token: admin, method: 'POST', json: { email: 'NEW.PERSON@helios.example.com', fullName: 'Dup', password: 'a-long-password-1', role: 'EMPLOYEE', department: 'HR' } });
+  assert.equal(dup.status, 409); assert.equal(dup.body.code, 'CONFLICT');
+  assert.equal((await call('/api/v1/admin/users', { token: hrEmp, method: 'POST', json: {} })).status, 403);
+});
+await t('users: PATCH changes role/department/name, deactivating signs the person out, reactivating lets them back in', async () => {
+  const id = (await call('/api/v1/admin/users?size=100', { token: admin })).body.items.find((u) => u.email === 'new.person@helios.example.com').id;
+  const theirs = (await call('/api/v1/auth/login', { method: 'POST', json: { email: 'new.person@helios.example.com', password: 'a-long-password-1' } })).body.accessToken;
+  const up = await call(`/api/v1/admin/users/${id}`, { token: admin, method: 'PATCH', json: { role: 'ADMIN', department: 'LEGAL', fullName: 'Renamed' } });
+  assert.equal(up.status, 200); assert.equal(up.body.role, 'ADMIN'); assert.equal(up.body.department, 'LEGAL'); assert.equal(up.body.fullName, 'Renamed');
+  assert.ok((await call('/api/v1/users/me', { token: theirs })).body.permissions.includes('USER_ADMIN'), 'new permissions apply to the same session');
+  assert.equal((await call(`/api/v1/admin/users/${id}`, { token: admin, method: 'PATCH', json: {} })).status, 200, 'an empty change is allowed');
+  assert.equal((await call(`/api/v1/admin/users/${id}`, { token: admin, method: 'PATCH', json: { active: false } })).body.active, false);
+  assert.equal((await call('/api/v1/users/me', { token: theirs })).status, 401, 'their open session ends');
+  assert.equal((await call('/api/v1/auth/login', { method: 'POST', json: { email: 'new.person@helios.example.com', password: 'a-long-password-1' } })).status, 401);
+  await call(`/api/v1/admin/users/${id}`, { token: admin, method: 'PATCH', json: { active: true } });
+  assert.equal((await call('/api/v1/auth/login', { method: 'POST', json: { email: 'new.person@helios.example.com', password: 'a-long-password-1' } })).status, 200);
+});
+await t('users: PATCH validates, 404 for unknown ids, 403 for non-admins; changes land in the audit log without the password', async () => {
+  const id = (await call('/api/v1/admin/users?size=100', { token: admin })).body.items.find((u) => u.email === 'new.person@helios.example.com').id;
+  const bad = await call(`/api/v1/admin/users/${id}`, { token: admin, method: 'PATCH', json: { role: 'BOSS', active: 'yes', fullName: '' } });
+  assert.equal(bad.status, 400); for (const f of ['role', 'active', 'fullName']) assert.ok(bad.body.details[f], f);
+  assert.equal((await call('/api/v1/admin/users/00000000-0000-4000-8000-0000000000ff', { token: admin, method: 'PATCH', json: { active: false } })).status, 404);
+  assert.equal((await call(`/api/v1/admin/users/${id}`, { token: hrMgr, method: 'PATCH', json: { active: false } })).status, 403);
+  const log = (await call('/api/v1/admin/audit-logs?size=100', { token: admin })).body.items;
+  const created = log.find((e) => e.action === 'USER_CREATED' && e.metadata.email === 'new.person@helios.example.com');
+  const updated = log.find((e) => e.action === 'USER_UPDATED' && e.resourceId === id && e.metadata.changes?.role);
+  assert.ok(created && updated && updated.metadata.changes.role.to === 'ADMIN');
+  assert.ok(!JSON.stringify(log).includes('a-long-password-1'), 'no password in the audit log');
+});
+
 await t('expire-tokens makes the next call 401', async () => {
   await fetch(`${base}/__mock/expire-tokens`, { method: 'POST' });
   assert.equal((await call('/api/v1/users/me', { token: hrMgr })).status, 401);

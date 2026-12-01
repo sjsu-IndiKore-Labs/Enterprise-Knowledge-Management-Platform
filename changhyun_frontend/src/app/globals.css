@@ -21,6 +21,10 @@
   --bad: #b4382c;
   --bad-soft: #fbeae8;
   --mark: #fff1b3;
+  /* Chart series. Checked with the dataviz palette validator against --surface (light #fff, dark #202020):
+     contrast >= 3:1, adjacent colour-blind and normal-vision separation pass. Do not reuse the status colours for series. */
+  --chart-1: #4f46e5;
+  --chart-2: #eb6834;
   color-scheme: light;
 }
 
@@ -42,6 +46,8 @@
   --bad: #ff9488;
   --bad-soft: #3a1d19;
   --mark: #6b5a10;
+  --chart-1: #7f84ee;
+  --chart-2: #d95926;
   color-scheme: dark;
 }
 

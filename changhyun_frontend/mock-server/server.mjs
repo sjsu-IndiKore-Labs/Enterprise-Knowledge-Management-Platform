@@ -18,6 +18,9 @@
 //     Not found -> the exact "couldn't find" sentence with answered:false. "triggererror" in the message ends the stream
 //     with an `error` event; "trigger502" returns 502 before streaming. Token pace: MOCK_TOKEN_MS (default 25).
 //   - conversations are per user (404 for someone else's), feedback is stored on the assistant message
+//   - admin (mock-server/admin.mjs): analytics summary, queries-over-time, top-queries, top-documents, knowledge gaps (list, status/notes),
+//     audit log (history plus live login / access-denied / gap / user events), users (list, create, change role / department / active);
+//     ADMIN only, 403 for others
 //
 // Dev controls:  POST /__mock/expire-tokens   (next call returns 401)    POST /__mock/reset   (back to seed data)
 
@@ -26,6 +29,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { handleAdmin, recordAudit, resetAdmin } from './admin.mjs';
 
 const PORT = Number(process.env.PORT || 4010);
 const MAX_BYTES = Number(process.env.MOCK_MAX_UPLOAD_MB || 25) * 1024 * 1024;
@@ -64,6 +68,9 @@ const USERS = [
   U(11, 'maya.mkt@helios.example.com', 'Maya Chen', 'EMPLOYEE', 'MARKETING'),
   U(12, 'ivan.inactive@helios.example.com', 'Ivan Idle', 'EMPLOYEE', 'MARKETING', false),
 ];
+
+const SEED_USERS = USERS.map((u) => ({ ...u }));
+const passwords = new Map(); // only for users created through the admin API; everyone else uses PASSWORD
 
 // ---------- helpers ----------
 const uuidFrom = (s) => {
@@ -276,7 +283,13 @@ function auth(req, res) {
     fail(res, 401, 'UNAUTHENTICATED', 'Missing, invalid or expired token.');
     return null;
   }
-  return USERS.find((u) => u.id === rec.userId);
+  const found = USERS.find((u) => u.id === rec.userId);
+  if (!found || !found.active) {
+    // A deactivated user is signed out everywhere (the contract says inactive users cannot use the API).
+    fail(res, 401, 'UNAUTHENTICATED', 'Missing, invalid or expired token.');
+    return null;
+  }
+  return found;
 }
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
@@ -450,15 +463,19 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') { res.writeHead(204, CORS); return res.end(); }
     if (p === '/__files/sample.pdf') { res.writeHead(200, { ...CORS, 'Content-Type': 'application/pdf' }); return res.end(samplePdf()); }
     if (p === '/__mock/expire-tokens' && req.method === 'POST') { tokenEpoch += 1; return send(res, 200, { ok: true, note: 'All tokens are now invalid; the next API call returns 401.' }); }
-    if (p === '/__mock/reset' && req.method === 'POST') { seed(); return send(res, 200, { ok: true }); }
+    if (p === '/__mock/reset' && req.method === 'POST') { seed(); resetAdmin(); USERS.length = 0; USERS.push(...SEED_USERS.map((u) => ({ ...u }))); passwords.clear(); return send(res, 200, { ok: true }); }
 
     if (p === '/api/v1/auth/login' && req.method === 'POST') {
       const b = await readJson(req);
       if (!b || !b.email || !b.password) return fail(res, 400, 'VALIDATION_ERROR', 'Email and password are required.');
       const u = USERS.find((x) => x.email.toLowerCase() === String(b.email).toLowerCase());
-      if (!u || !u.active || b.password !== PASSWORD) return fail(res, 401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+      if (!u || !u.active || b.password !== (passwords.get(u.id) ?? PASSWORD)) {
+        recordAudit(null, 'LOGIN_FAILED', 'USER', null, { email: String(b.email), reason: 'INVALID_CREDENTIALS' });
+        return fail(res, 401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
+      }
       const t = crypto.randomBytes(24).toString('hex');
       tokens.set(t, { userId: u.id, epoch: tokenEpoch });
+      recordAudit(u, 'LOGIN_SUCCEEDED', 'USER', u.id, { email: u.email });
       return send(res, 200, { accessToken: t, tokenType: 'Bearer', expiresIn: 3600, user: currentUser(u) });
     }
     if (p === '/api/v1/departments' && req.method === 'GET') return send(res, 200, DEPARTMENTS.map(([code, name]) => ({ code, name })));
@@ -617,6 +634,8 @@ const server = http.createServer(async (req, res) => {
       msg.feedback = b.rating;
       return send(res, 204);
     }
+
+    if (await handleAdmin({ req, res, p, q, user, send, fail, readJson, users: USERS, passwords, publicDocs: () => docs.map(publicDoc) })) return;
 
     return fail(res, 404, 'NOT_FOUND', `No mock route for ${req.method} ${p}`);
   } catch (e) {

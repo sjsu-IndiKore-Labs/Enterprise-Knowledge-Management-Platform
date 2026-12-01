@@ -26,6 +26,21 @@ export type ConversationDetail = S['ConversationDetail'];
 export type ConversationPage = S['ConversationPage'];
 export type FeedbackRating = S['FeedbackRequest']['rating'];
 export type Permission = NonNullable<CurrentUser['permissions']>[number];
+export type AnalyticsSummary = S['AnalyticsSummary'];
+export type TimeSeriesPoint = S['TimeSeriesPoint'];
+export type TopQuery = S['TopQuery'];
+export type TopDocument = S['TopDocument'];
+export type KnowledgeGap = S['KnowledgeGap'];
+export type KnowledgeGapPage = S['KnowledgeGapPage'];
+export type KnowledgeGapStatus = S['KnowledgeGapStatus'];
+export type UpdateKnowledgeGapRequest = S['UpdateKnowledgeGapRequest'];
+export type AuditLog = S['AuditLog'];
+export type AuditLogPage = S['AuditLogPage'];
+export type AuditAction = S['AuditAction'];
+export type User = S['User'];
+export type UserPage = S['UserPage'];
+export type CreateUserRequest = S['CreateUserRequest'];
+export type UpdateUserRequest = S['UpdateUserRequest'];
 
 /** Values mirror the enums in contracts/openapi/core-api.yaml. */
 export const DEPARTMENT_CODES: DepartmentCode[] = [
@@ -36,7 +51,14 @@ export const DEPARTMENT_CODES: DepartmentCode[] = [
   'LEGAL',
   'MARKETING',
 ];
-export const CATEGORIES: DocumentCategory[] = ['POLICY', 'SOP', 'MANUAL', 'GUIDE', 'REPORT', 'OTHER'];
+export const CATEGORIES: DocumentCategory[] = [
+  'POLICY',
+  'SOP',
+  'MANUAL',
+  'GUIDE',
+  'REPORT',
+  'OTHER',
+];
 export const STATUSES: DocumentStatus[] = ['UPLOADED', 'QUEUED', 'PROCESSING', 'INDEXED', 'FAILED'];
 export const SEARCH_MODES: SearchMode[] = ['HYBRID', 'SEMANTIC', 'KEYWORD'];
 
