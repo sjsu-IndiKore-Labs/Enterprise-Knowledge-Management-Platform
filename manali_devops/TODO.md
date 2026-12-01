@@ -57,6 +57,8 @@ Each service's `Dockerfile` + health endpoint (see `contracts/ports-and-services
 - [ ] End-to-end test checklist with all four members (`docs/demo-script.md`)
   - Automated: `python manali_devops/tests/smoke/demo_check.py --api <url>` walks the demo script (upload → INDEXED, DOCX, search/chat/stream, versioning, RBAC, admin)
   - 2026-11-27 local run found 4 core-api bugs → [question to Ayushi](../questions/to-ayushi/2026-11-27_from-manali_flyway-vs-contract-schema.md); fixed the h2c/uvicorn one in the Python template (`--http h11`)
+  - 2026-11-30 local run on `develop` after PR #48 (`make reset && make up-apps`, `AI_PROVIDER=fake`): **14 passed, 1 warning, 0 failed**. The warning is expected with the fake provider (chat answers "not found", no citations). No token → 401. Staging still serves pre-#48 code (no token → 200)
+  - Staging in one command once `aws login` works and the key is set: `make staging-release INGEST=1` (refuses to deploy while the OpenAI secret is `REPLACE_ME`, waits for web 200 + core-api 401, uploads the corpus, runs `demo_check.py`)
 - [ ] Final slide deck + architecture diagram + project documentation; rehearse demo twice; record a backup video
 - [x] Tear-down plan for AWS resources after grading (cost): [docs/aws-deployment.md §9](docs/aws-deployment.md#9-teardown-after-grading)
 
@@ -67,6 +69,7 @@ Each service's `Dockerfile` + health endpoint (see `contracts/ports-and-services
 - [x] GitHub variables `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `STAGING_URL` + environment `staging` (set 2026-11-27)
 - [ ] First green CD run (needs `develop` → `main` merge)
 - [ ] Jenkins running (local Docker or EC2) with the pipeline; screenshot for the report
+  - 2026-11-30: `make jenkins-up` gives Jenkins on :8090 with job `ekm` (Configuration as Code, no wizard). Build #1: Contracts, DevOps checks (49 tests), backend (Maven), ai (21 tests) green. Frontend failed on unpinned pnpm, fixed in the Jenkinsfile (pnpm 9.15.9, checked in the Jenkins workspace: install/lint/build OK); Docker template checks pass in Jenkins. Still to do: commit, rebuild for an all-green run, take the screenshot
 - [ ] Get answers to the container-convention questions sent to Ayushi, Vedanti and Changhyun (all three are satisfied in code; asked them to mark answered in [to-all 2026-11-27](../questions/to-all/2026-11-27_from-manali_staging-live-and-local-reset.md))
 - [x] `REAL=1 make test-docker` once each service has code (2026-11-27: all 5 real images healthy against fresh Postgres + LocalStack; CI runs it with `BACKEND_NETWORK=ekm_default`)
 - [x] Backend switched to Maven: build-push.sh / test_images.sh detect `ayushi_backend/pom.xml`, fixture converted to Maven
@@ -79,6 +82,9 @@ Each service's `Dockerfile` + health endpoint (see `contracts/ports-and-services
 - [ ] Merge `develop` → `main` at the end of each milestone (tag `m2`, `m3`, …)
 
 ## Blocked / waiting on
-- **Blocking demo:** core-api fresh-DB schema lacks `document_chunks.embedding`, INDEXED events lost (@Transactional self-invocation), DOCX upload 500: [questions/to-ayushi/2026-11-27_from-manali_flyway-vs-contract-schema.md](../questions/to-ayushi/2026-11-27_from-manali_flyway-vs-contract-schema.md)
-- k6 + golden eval + corpus on staging: need the OpenAI key and Ayushi's fixes
+- ~~Blocking demo: staging on pre-#48 code, OpenAI secret `REPLACE_ME`~~ Done 2026-11-30: key set, `make deploy` of develop (`d8a2c88`), corpus loaded (18 docs)
+- **Staging S3/SQS fix applied by CLI, Terraform not yet applied:** `AWS_ENDPOINT_URL=""` made the Java SDK reject every S3/SQS call ("Custom endpoint `` was not a valid URI"); core-api swallowed it ("offline mode"), so uploads stayed `QUEUED`. Fixed with `AWS_ENDPOINT_URL_S3/_SQS` = regional URLs (ecs.tf, .env.example, compose). Live as task definition revision 6 (core-api, audit-service, ai-service, ai-worker), verified upload → INDEXED in 10 s. **Run `make tf-plan` / `tf-apply` from the machine with `staging.tfvars` after this PR merges** (plan should only show the 4 task definitions)
+- Ask Ayushi: core-api should fail the upload (5xx) instead of "continuing in local/offline mode" when S3/SQS is unreachable. That is what hid the bug above
+- k6 + golden eval on staging: after the staging release above
+- `make test-devops` fails on Python 3.15 (no `psycopg-binary==3.2.13` wheel). Use Python 3.12, e.g. `uv venv --python 3.12 .venv-devops`. 50/50 pass on 3.12 (2026-11-30)
 - Team told to reset local DBs: [questions/to-all/2026-11-27_from-manali_staging-live-and-local-reset.md](../questions/to-all/2026-11-27_from-manali_staging-live-and-local-reset.md)

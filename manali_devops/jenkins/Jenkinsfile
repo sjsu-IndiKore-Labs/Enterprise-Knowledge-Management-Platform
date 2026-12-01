@@ -41,7 +41,7 @@ pipeline {
         }
         stage('frontend') {
           when { expression { fileExists('changhyun_frontend/package.json') } }
-          steps { dir('changhyun_frontend') { sh 'corepack enable && pnpm install --frozen-lockfile && pnpm lint && pnpm build' } }
+          steps { dir('changhyun_frontend') { sh 'corepack enable && corepack prepare pnpm@9.15.9 --activate && pnpm install --frozen-lockfile && pnpm lint && pnpm build' // pnpm 9 like ci.yml; newer pnpm blocks esbuild's build script } }
         }
         stage('ai') {
           when { expression { fileExists('vedanti_ai/pyproject.toml') } }
