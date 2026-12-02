@@ -1,0 +1,24 @@
+# Local Jenkins (course requirement). Owner: Manali.  Use `make jenkins-up` / `make jenkins-down`.
+# Builds run Docker through the host socket, so the controller runs as root (local use only, bound to 127.0.0.1).
+name: ekm-jenkins
+services:
+  jenkins:
+    build: .
+    user: root
+    ports:
+      - "127.0.0.1:8090:8080"
+    environment:
+      JENKINS_ADMIN_PASSWORD: ${JENKINS_ADMIN_PASSWORD:-admin}
+      JENKINS_BRANCH: ${JENKINS_BRANCH:-develop}
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ../..:/repo:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/login"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+volumes:
+  jenkins_home:
